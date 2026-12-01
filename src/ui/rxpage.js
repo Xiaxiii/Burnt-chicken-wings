@@ -1,4 +1,4 @@
-// 2.9.19 预设 → 正则：开关预设、角色卡、全局三处的正则，可搜索。2.9.19 点行或眼睛编辑：名称、查找、替换、修剪、作用于、改哪里、宏、深度；可删除。
+// 2.12.0 预设 → 正则：开关预设、角色卡、全局三处的正则，可搜索。2.12.4 点行或眼睛编辑：名称、查找、替换、修剪、作用于、改哪里、宏、深度；可删除。
 // 预设的正则走预设的草稿（自动保存、可撤销）；角色卡的写回角色卡；全局的写回酒馆设置。
 var RX_PLACE = { 1: "用户输入", 2: "AI 输出", 3: "快捷命令", 5: "世界书", 6: "推理" };
 // 柏宝箱保存在预设里的正则分组（只读）：[{ id, name, collapsed, idx: 规则下标 }]，没有分组时返回 null
@@ -107,16 +107,20 @@ function regexEditForm(rule) {
     if (findErr) errs.push(q("find"));
     setErr("find", findErr);
     setErr("place", v.placement.length ? "" : (errs.push(body.querySelector("[data-place]")), "至少选一处，不然这条正则不会运行"));
-    errs[0]?.focus();
+    softFocus(errs[0]);
     return !errs.length;
   };
   return { body, read, validate };
 }
-async function regexEditSheet(rule) {
+// 2.12.16 onDelete 在窗口关闭前问「删除正则」并删掉：在确认框点「取消」时窗口和填写的内容都还在
+// 2.12.17 onCopy：「复制」把表单里现在的内容另存一条（放在这条后面），返回 "copy"
+async function regexEditSheet(rule, { onDelete, onCopy, title } = {}) {
   const { body, read, validate } = regexEditForm(rule);
   return sheet({
-    title: rule.scriptName || "编辑正则", body, wide: true, noFocus: true, guardDirty: true,
-    actions: [{ label: "删除", kind: "danger-soft", value: "delete" }, { label: "取消", value: null }, { label: "保存", kind: "primary", value: read, validate }],
+    title: title || rule.scriptName || "编辑正则", body, wide: true, noFocus: true, guardDirty: true,
+    actions: [...onDelete ? [{ label: "删除", kind: "danger-soft", value: "delete", holdDelete: true, validate: async () => !!await onDelete() }] : [],
+      ...onCopy ? [{ label: "复制", value: "copy", validate: async () => await validate() && !!await onCopy(read()) }] : [],
+      { label: "取消", value: null }, { label: "保存", kind: "primary", value: read, validate }],
     onMount: (w) => {
       const sh = w.querySelector(".pa-sheet");
       sh.classList.add("pa-sheet-rxedit");
@@ -125,18 +129,32 @@ async function regexEditSheet(rule) {
   });
 }
 function mountRegexPage(page) {
-  const st = { query: "" };
+  const st = { query: "", delMode: false, delSel: new Set() };
   page.innerHTML = `
     <div class="pa-toolbar">
       <div class="pa-picker-slot"></div>
       <button class="pa-icon-btn" data-r="search" aria-label="搜索正则" title="搜索正则">${ICON.search}</button>
-      <button class="pa-icon-btn pa-del" data-r="delmany" aria-label="删除正则" title="删除正则（可多选）">${ICON.trash}</button>
-      <div class="pa-findrow pa-qrow" style="${BOX_STYLE}" hidden><input class="pa-input pa-find" style="${FIELD_STYLE}" type="text" inputmode="search" enterkeyhint="search" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="搜正则名称或查找内容" aria-label="搜索正则"><button type="button" class="pa-icon-btn pa-qx" data-r="searchclose" aria-label="关闭搜索"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <button class="pa-icon-btn" data-r="add" aria-label="新建或导入正则" title="新建或导入正则">${ICON.plus}</button>
+      <button class="pa-icon-btn pa-del" data-r="delmany" aria-label="删除正则" aria-pressed="false" title="多选删除正则">${ICON.trash}</button>
+      <div class="pa-findrow pa-qrow pa-morph-q" hidden><div class="pa-morph-box"><svg class="pa-morph-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="pa-input pa-find pa-morph-in" type="text" inputmode="search" enterkeyhint="search" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="搜索正则名称或查找内容" aria-label="搜索正则"><button type="button" class="pa-morph-clr" data-r="searchclear" aria-label="清空搜索" hidden>×</button></div><button type="button" class="pa-btn pa-btn-s pa-qx pa-morph-cancel" data-r="searchclose">取消</button></div>
     </div>
     <div class="pa-scroll pa-rx-list" role="list" aria-label="正则"></div>
+    <div class="pa-selbar pa-delbar pa-rx-delbar pa-delpill" hidden>
+      <span class="pa-delpill-ico" aria-hidden="true">0</span>
+      <div class="pa-delpill-txt">
+        <b class="pa-selcount">已选 0 条</b>
+        <small class="pa-delpill-sub">点选下方条目以删除</small>
+      </div>
+      <div class="pa-delbar-acts">
+        <button class="pa-btn pa-btn-s pa-delpill-all" data-rd="all">全选</button>
+        <button class="pa-btn pa-btn-s" data-rd="cancel" data-esc-del hidden>取消</button>
+        <button class="pa-btn pa-btn-s pa-btn-danger" data-rd="confirm" disabled hidden>删除</button>
+      </div>
+    </div>
     ${splitterHtml("拖动调整正则列表和编辑栏的宽度")}
     <aside class="pa-editpane pa-rx-pane" aria-label="编辑正则" hidden></aside>`;
   const list = page.querySelector(".pa-rx-list");
+  const delBar = page.querySelector(".pa-rx-delbar");
   const paneEl = page.querySelector(".pa-rx-pane");
   paneSplit(page, page.querySelector(":scope > .pa-vsplit"), "rx");
   const search = page.querySelector(".pa-find");
@@ -157,7 +175,7 @@ function mountRegexPage(page) {
     Object.assign(pane, { kind, i, rule: r, form, start: JSON.stringify(form.read()) });
     paneEl.innerHTML = `<div class="pa-editpane-head"><b></b><button class="pa-icon-btn" data-ep="x" aria-label="关闭编辑栏" title="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
       <div class="pa-editpane-body"></div>
-      <div class="pa-editpane-foot"><button class="pa-btn pa-btn-danger-soft pa-ep-del" data-ep="del">删除</button><button class="pa-btn" data-ep="close">取消</button><button class="pa-btn pa-btn-primary" data-ep="save">保存</button></div>`;
+      <div class="pa-editpane-foot"><button class="pa-btn pa-btn-danger-soft pa-ep-del pa-hdel" data-ep="del" data-hdel="soft">删除</button><button class="pa-btn" data-ep="copy" title="把现在填的内容另存一条，放在这条后面">复制</button><button class="pa-btn" data-ep="close">取消</button><button class="pa-btn pa-btn-primary" data-ep="save">保存</button></div>`;
     paneEl.querySelector(".pa-editpane-head b").textContent = presetRegexRuleName(r);
     paneEl.querySelector(".pa-editpane-body").append(form.body);
     paneEl.hidden = false;
@@ -173,9 +191,13 @@ function mountRegexPage(page) {
     }
     const { kind, i, rule } = pane;
     if (a === "del") {
-      const before = ruleOf(kind, i);
-      await remove(kind, i, rule);
-      if (ruleOf(kind, i) !== before || !before) closePane();
+      if (await remove(kind, i, rule)) closePane();
+      return;
+    }
+    if (a === "copy") {
+      if (!await pane.form.validate()) return;
+      const at = await duplicate(kind, i, pane.form.read());
+      if (at != null) { const cur = ruleOf(kind, at); if (cur) openPane(kind, at, cur); }
       return;
     }
     if (a === "save") {
@@ -223,10 +245,11 @@ function mountRegexPage(page) {
       const name = presetRegexRuleName(r);
       const on = !r.disabled;
       const where = (Array.isArray(r.placement) ? r.placement : []).map((p) => RX_PLACE[p]).filter(Boolean);
-      return `<div class="pa-row pa-rx-row${on ? "" : " pa-off"}${pane.kind === g.kind && pane.i === i ? " pa-editing" : ""}" data-kind="${g.kind}" data-i="${i}" tabindex="0">
-          <span class="pa-namebox"><span class="pa-nameline"><span class="pa-name">${markText(name, q)}</span></span><small class="pa-meta"><span>${esc(presetRegexRuleScope(r))}</span>${where.length ? `<span>${esc(where.join("、"))}</span>` : ""}</small></span>
-          <button class="pa-icon-btn pa-peek" data-r="peek" aria-label="查看或编辑「${esc(name)}」" title="查看或编辑">${ICON.eye}</button>
-          <label class="pa-switch"><input type="checkbox" data-r="toggle" aria-label="开启「${esc(name)}」" ${on ? "checked" : ""}><i></i></label>
+      const picked = st.delMode && st.delSel.has(r);
+      return `<div class="pa-row pa-rx-row${on ? "" : " pa-off"}${!st.delMode && pane.kind === g.kind && pane.i === i ? " pa-editing" : ""}${picked ? " pa-sel" : ""}" data-kind="${g.kind}" data-i="${i}" tabindex="0">
+          ${st.delMode ? '<span class="pa-check" aria-hidden="true"></span>' : ""}
+          <span class="pa-namebox"><span class="pa-nameline"><span class="pa-name" title="${esc(name)}">${markText(name, q)}</span></span><small class="pa-meta"><span>${esc(presetRegexRuleScope(r))}</span>${where.length ? `<span>${esc(where.join("、"))}</span>` : ""}</small></span>
+          ${st.delMode ? "" : `<label class="pa-switch"><input type="checkbox" data-r="toggle" aria-label="开启「${esc(name)}」" ${on ? "checked" : ""}><i></i></label>`}
         </div>`;
     };
     const onCount = (g, idx) => idx.filter((i) => g.rules[i] && !g.rules[i].disabled).length;
@@ -235,16 +258,18 @@ function mountRegexPage(page) {
       if (q && !idx.length) continue;
       shownAny = shownAny || idx.length > 0;
       const onN = g.rules.filter((r) => r && !r.disabled).length;
-      // 2.9.19 预设带柏宝箱的正则分组时，段内按分组列出，每组可折叠
+      // 2.12.1 预设带柏宝箱的正则分组时，段内按分组列出，每组可折叠
       const subs = g.kind === "preset" ? regexSubgroups(g.d, g.rules) : null;
-      let rows;
+      let rows, visN = idx.length;
       if (subs) {
         const shownSet = new Set(idx);
+        visN = 0;
         rows = subs.map((sg) => {
           const mine = sg.idx.filter((i) => shownSet.has(i));
           if (!mine.length) return "";
           const fk = `${g.d.name}::${sg.id}`;
           const col = !q && !foldGet("rx", fk, !sg.collapsed);
+          visN += 1 + (col ? 0 : mine.length);
           return `<div class="pa-rx-grp${col ? " pa-collapsed" : ""}" data-fk="${esc(fk)}">
             <div class="pa-rx-ghead" data-r="gfold" role="button" tabindex="0" aria-expanded="${!col}"><span class="pa-icon-btn pa-caret" aria-hidden="true">${ICON.caret}</span><span class="pa-rx-gname">${markText(sg.name, q)}</span><span class="pa-count">${onCount(g, sg.idx)}/${sg.idx.length}</span></div>
             <div class="pa-rx-gbody">${mine.map((i) => rowHtml(g, i)).join("")}</div>
@@ -255,12 +280,58 @@ function mountRegexPage(page) {
       const col = !q && !foldGet("rx", g.kind, true);
       html += `<section class="pa-group pa-rx-sec${col ? " pa-collapsed" : ""}" data-kind="${g.kind}">
         <header class="pa-ghead" data-r="fold" role="button" tabindex="0" aria-expanded="${!col}"><span class="pa-icon-btn pa-caret" aria-hidden="true">${ICON.caret}</span><span class="pa-gname">${esc(g.title)}</span>${g.rules.length ? `<span class="pa-count">${onN}/${g.rules.length}</span>` : ""}</header>
-        <div class="pa-gbody" style="--n:${idx.length}">${note}${rows || (g.rules.length ? "" : `<p class="pa-gnote">${esc(g.empty)}</p>`)}</div>
+        <div class="pa-gbody" style="--n:${Math.max(1, visN)}">${note}${rows || (g.rules.length ? "" : `<p class="pa-gnote">${esc(g.empty)}</p>`)}</div>
       </section>`;
     }
     if (q && !shownAny) html = '<p class="pa-empty">没有匹配的正则</p>';
     list.innerHTML = html;
     list.scrollTop = top;
+    paintDelBar();
+  }
+  function visibleRules() {
+    return [...list.querySelectorAll(".pa-rx-row")]
+      .filter((r) => !r.closest(".pa-collapsed"))
+      .map((r) => ruleOf(r.dataset.kind, Number(r.dataset.i)))
+      .filter(Boolean);
+  }
+  function paintDelBar() {
+    const allLive = new Set();
+    for (const g of groups()) for (const r of g.rules) if (r && typeof r === "object") allLive.add(r);
+    for (const r of [...st.delSel]) if (!allLive.has(r)) st.delSel.delete(r);
+    const btn = page.querySelector("[data-r=delmany]");
+    btn?.classList.toggle("on", st.delMode);
+    btn?.setAttribute("aria-pressed", String(st.delMode));
+    page.classList.toggle("pa-rx-delmode", st.delMode);
+    delBar.hidden = !st.delMode;
+    if (!st.delMode) return;
+    list.querySelectorAll(".pa-rx-row").forEach((el2) => {
+      const r = ruleOf(el2.dataset.kind, Number(el2.dataset.i));
+      el2.classList.toggle("pa-sel", !!r && st.delSel.has(r));
+    });
+    const n = st.delSel.size;
+    delBar.querySelector(".pa-selcount").textContent = `已选 ${n} 条`;
+    delBar.classList.toggle("has-sel", n > 0);
+    const ico = delBar.querySelector(".pa-delpill-ico"); if (ico) ico.textContent = String(n);
+    const sub = delBar.querySelector(".pa-delpill-sub"); if (sub) sub.textContent = "长按右上 ✓ 删除";
+    const vis = visibleRules();
+    const allSel = vis.length > 0 && vis.every((r) => st.delSel.has(r));
+    delBar.querySelector("[data-rd=all]").textContent = allSel ? "全不选" : "全选";
+    const del = delBar.querySelector("[data-rd=confirm]");
+    del.disabled = !n;
+    del.hidden = true;
+    delBar.querySelector("[data-rd=cancel]").hidden = false;
+  }
+  function setDelMode(on) {
+    if (on) {
+      const total = groups().reduce((sum, g) => sum + g.rules.filter((r) => r && typeof r === "object").length, 0);
+      if (!total) return toast("没有可删的正则");
+    }
+    // 2.12.17 进多选删除不再自动展开搜索框
+    st.delMode = !!on;
+    st.delSel.clear();
+    if (st.delMode) closePane();
+    render();
+    replayShown(list, "pa-mode-in", 320); // 2.15.0 勾选圈弹入，不硬切
   }
   function ruleOf(kind, i) {
     if (kind === "preset") { try { return presetRegexList(getDraft(focusPreset()))[i]; } catch { return null; } }
@@ -283,31 +354,120 @@ function mountRegexPage(page) {
     render();
   }
   // 删除一条正则：编辑窗口里的「删除」走这里。预设的可在页头撤销
+  // 删掉了返回 true；取消、没删成返回 false
   async function remove(kind, i, r = ruleOf(kind, i)) {
-    if (!r) return;
+    if (!r) return false;
     const name = presetRegexRuleName(r);
-    const undo = kind === "preset" ? "可在页头撤销。" : "删除后不能撤销。";
-    if (!await confirmBox("删除正则", `删除「${name}」？${undo}`, "删除", true)) return;
-    if (ruleOf(kind, i) !== r) return toast("这条正则已变动，没有删除，请重试", "warning");
+    if (ruleOf(kind, i) !== r) { toast("这条正则已变动，没有删除，请重试", "warning"); return false; }
     try {
+      const scopeLabel = kind === "preset" ? `预设「${focusPreset()}」` : kind === "char" ? "角色卡正则" : "全局正则";
+      trashAdd("regex", name, { kind, preset: kind === "preset" ? focusPreset() : null, rule: clone(r) }, scopeLabel);
       if (kind === "preset") {
         const d = getDraft(focusPreset());
         mutate(d, "删除正则", (x) => { presetRegexList(x).splice(i, 1); });
         if (d.name === currentPresetName()) noteRegexDisplay(r);
       } else if (kind === "char") await deleteCharRegex(currentChar(), i);
       else deleteGlobalRegex(i);
-      toast(`已删除「${name}」`, "success");
+      toast(`已删除「${name}」，可在「清理 → 最近删除」恢复`, "success");
     } catch (e) {
       toast("删除失败：" + e.message, "error");
+      render();
+      return false;
     }
     render();
+    return true;
+  }
+  // 2.12.17 写入一条新正则（新建、复制）：放在 at，返回它的位置；没写成返回 null
+  async function insertRule(kind, rule, at) {
+    try {
+      if (kind === "preset") {
+        const d = getDraft(focusPreset());
+        mutate(d, "新建正则", (x) => {
+          const ext = x.preset.extensions ||= {};
+          const list = Array.isArray(ext.regex_scripts) ? ext.regex_scripts : (ext.regex_scripts = []);
+          list.splice(at ?? list.length, 0, rule);
+        });
+        if (d.name === currentPresetName()) noteRegexDisplay(rule);
+        at ??= presetRegexList(d).length - 1;
+      } else if (kind === "char") {
+        const ci = currentChar();
+        if (!ci) throw new Error("没有打开角色");
+        await insertCharRegex(ci, rule, at);
+        at ??= charRegexList(ci).length - 1;
+      } else {
+        insertGlobalRegex(rule, at);
+        at ??= globalRegexList().length - 1;
+      }
+    } catch (e) {
+      toast("保存失败：" + e.message, "error");
+      return null;
+    }
+    render();
+    return at;
+  }
+  // 复制一条：用表单里现在的内容（没保存的修改也带上），放在原来那条后面
+  async function duplicate(kind, i, cur) {
+    const copy = { ...structuredClone(cur), id: uid(), scriptName: `${presetRegexRuleName(cur)}（副本）` };
+    const at = await insertRule(kind, copy, i + 1);
+    if (at != null) toast(`已复制为「${copy.scriptName}」`, "success");
+    return at;
+  }
+  const RX_BLANK = () => ({ id: uid(), scriptName: "", findRegex: "", replaceString: "", trimStrings: [], placement: [2], disabled: false, markdownOnly: false, promptOnly: false, runOnEdit: true, substituteRegex: 0, minDepth: null, maxDepth: null });
+  async function createRule() {
+    const where = [];
+    try { getDraft(focusPreset()); where.push({ label: "预设", value: "preset" }); } catch {}
+    if (currentChar()) where.push({ label: "角色卡", value: "char" });
+    where.push({ label: "全局", value: "global" });
+    const picked = await new Promise((resolve) => {
+      page.querySelector(".pa-inline-createpill")?.remove();
+      let curScope = where[0]?.value || "global";
+      const pill = el(`<div class="pa-delpill pa-createpill pa-inline-createpill has-scopes">
+        <div class="pa-cp-scopes">${where.map((s, idx) => `<button type="button" class="pa-cp-sc${idx === 0 ? " on" : ""}" data-sc="${esc(s.value)}">${esc(s.label)}</button>`).join("")}</div>
+        <div class="pa-cp-row">
+          <span class="pa-delpill-ico pa-create-ico" aria-hidden="true">${ICON.plus}</span>
+          <input class="pa-input pa-create-in" type="text" autocomplete="off" placeholder="正则名称（选填）" maxlength="60">
+          <button type="button" class="pa-btn pa-btn-s pa-btn-primary" data-cp="ok">继续</button>
+          <button type="button" class="pa-btn pa-btn-s pa-sq" data-cp="cancel" aria-label="取消">✕</button>
+        </div>
+      </div>`);
+      page.append(pill);
+      rootEl?.classList.add("pa-selecting");
+      const inp = pill.querySelector(".pa-create-in");
+      setTimeout(() => inp?.focus(), 20);
+      const finish = (v) => { softRemove(pill); rootEl?.classList.remove("pa-selecting"); resolve(v); };
+      pill.addEventListener("click", (ev) => {
+        const sc = ev.target.closest("[data-sc]")?.dataset.sc;
+        if (sc) {
+          curScope = sc;
+          pill.querySelectorAll("[data-sc]").forEach((b) => b.classList.toggle("on", b.dataset.sc === sc));
+          return;
+        }
+        const act = ev.target.closest("[data-cp]")?.dataset.cp;
+        if (act === "cancel") return finish(null);
+        if (act === "ok") return finish({ scope: curScope, name: (inp.value || "").trim() });
+      });
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") { ev.stopPropagation(); finish(null); }
+        if (ev.key === "Enter") { ev.preventDefault(); finish({ scope: curScope, name: (inp.value || "").trim() }); }
+      });
+    });
+    if (!picked) return;
+    const kind = picked.scope;
+    const blank = RX_BLANK();
+    if (picked.name) blank.scriptName = picked.name;
+    const next = await regexEditSheet(blank, { title: "新建正则" });
+    if (!next || typeof next !== "object") return;
+    const at = await insertRule(kind, next);
+    if (at == null) return;
+    toast(`已新建「${presetRegexRuleName(next)}」`, "success");
+    if (kind === "char" && !charRegexAllowed(ci)) toast("酒馆还没允许这张角色卡的正则，在列表里点「允许」后生效", "warning");
   }
   async function peek(kind, i) {
     const r = ruleOf(kind, i);
     if (!r) return;
     if (wide()) return openPane(kind, i, r);
-    const next = await regexEditSheet(r);
-    if (!next) return;
+    const next = await regexEditSheet(r, { onDelete: () => remove(kind, i, r), onCopy: async (cur) => await duplicate(kind, i, cur) != null });
+    if (!next || next === "delete" || next === "copy") return;
     return applyEdit(kind, i, r, next);
   }
   // 写回改好的正则。成功返回 true
@@ -337,14 +497,12 @@ function mountRegexPage(page) {
   list.addEventListener("click", (e) => {
     const a = e.target.closest("[data-r]");
     if (a?.dataset.r === "fold") {
-      const sec = a.closest(".pa-rx-sec");
-      foldSet("rx", sec.dataset.kind, sec.classList.contains("pa-collapsed"));
-      return render();
+      const sec = a.closest(".pa-rx-sec"), opening = sec.classList.contains("pa-collapsed");
+      return foldMotion(sec, opening, () => { foldSet("rx", sec.dataset.kind, opening); render(); }, () => list.querySelector(`.pa-rx-sec[data-kind="${CSS.escape(sec.dataset.kind)}"]`));
     }
     if (a?.dataset.r === "gfold") {
-      const grp = a.closest(".pa-rx-grp");
-      foldSet("rx", grp.dataset.fk, grp.classList.contains("pa-collapsed"), 400);
-      return render();
+      const grp = a.closest(".pa-rx-grp"), opening = grp.classList.contains("pa-collapsed");
+      return foldMotion(grp, opening, () => { foldSet("rx", grp.dataset.fk, opening, 400); render(); }, () => list.querySelector(`.pa-rx-grp[data-fk="${CSS.escape(grp.dataset.fk)}"]`));
     }
     if (a?.dataset.r === "allow") {
       if (a.dataset.kind === "preset") allowPresetRegex(focusPreset());
@@ -356,21 +514,50 @@ function mountRegexPage(page) {
     const row = e.target.closest(".pa-rx-row");
     if (!row) return;
     const kind = row.dataset.kind, i = Number(row.dataset.i);
+    if (st.delMode) {
+      const r = ruleOf(kind, i);
+      if (!r) return;
+      st.delSel.has(r) ? st.delSel.delete(r) : st.delSel.add(r);
+      return paintDelBar();
+    }
     if (a?.dataset.r === "toggle") return void toggle(kind, i, a.checked);
     if (e.target.closest(".pa-switch")) return;
     peek(kind, i);
   });
-  // 2.12.15 搜索旁的垃圾桶：预设、角色卡、全局三处的正则一起列出，多选删除。预设的可在页头撤销
-  async function removeMany() {
-    const items = [];
-    for (const g of groups()) g.rules.forEach((r, i) => {
-      if (r && typeof r === "object") items.push({ kind: g.kind, rule: r, label: presetRegexRuleName(r), sub: g.title });
-    });
-    if (!items.length) return toast("没有可删的正则");
-    const pick = await pickDeleteMany({ title: "删除正则", items, unit: "条", hint: "预设里的正则删除后可在页头撤销，角色卡和全局的不能撤销。" });
-    if (!pick?.length) return;
+  delBar.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-rd]")?.dataset.rd;
+    if (!a) return;
+    if (a === "cancel") return setDelMode(false);
+    if (a === "all") {
+      const vis = visibleRules();
+      if (vis.length && vis.every((r) => st.delSel.has(r))) vis.forEach((r) => st.delSel.delete(r));
+      else vis.forEach((r) => st.delSel.add(r));
+      return paintDelBar();
+    }
+    if (a === "confirm") return void backupSelectedRules();
+  });
+  function backupSelectedRules() {
+    const pick = [];
+    for (const g of groups()) for (const r of g.rules) {
+      if (r && typeof r === "object" && st.delSel.has(r)) pick.push(r);
+    }
+    if (!pick.length) return;
+    downloadBlob(new Blob([JSON.stringify(pick, null, 2)], { type: "application/json" }), `正则备份-${pick.length}条.json`);
+    toast(`已备份 ${pick.length} 条正则`, "success");
+  }
+  // 原地多选删除选中的正则。预设的可在页头撤销
+  async function removeSelected() {
+    const pick = [];
+    for (const g of groups()) for (const r of g.rules) {
+      if (r && typeof r === "object" && st.delSel.has(r)) pick.push({ kind: g.kind, rule: r });
+    }
+    if (!pick.length) return;
     let n = 0;
     const fail = [];
+    for (const item of pick) {
+      const scopeLabel = item.kind === "preset" ? `预设「${focusPreset()}」` : item.kind === "char" ? "角色卡正则" : "全局正则";
+      trashAdd("regex", presetRegexRuleName(item.rule), { kind: item.kind, preset: item.kind === "preset" ? focusPreset() : null, rule: clone(item.rule) }, scopeLabel);
+    }
     for (const kind of ["preset", "char", "global"]) {
       const mine = pick.filter((x) => x.kind === kind);
       if (!mine.length) continue;
@@ -383,8 +570,8 @@ function mountRegexPage(page) {
           if (d.name === currentPresetName()) noteRegexDisplay({ markdownOnly: true });
           n += idx.length;
         } else {
-          const list = kind === "char" ? charRegexList(currentChar()) : globalRegexList();
-          const idx = mine.map((x) => list.indexOf(x.rule)).filter((i) => i >= 0).sort((a, b) => b - a);
+          const list2 = kind === "char" ? charRegexList(currentChar()) : globalRegexList();
+          const idx = mine.map((x) => list2.indexOf(x.rule)).filter((i) => i >= 0).sort((a, b) => b - a);
           for (const i of idx) {
             if (kind === "char") await deleteCharRegex(currentChar(), i);
             else deleteGlobalRegex(i);
@@ -396,20 +583,38 @@ function mountRegexPage(page) {
       }
     }
     if (n < pick.length && !fail.length) fail.push(`${pick.length - n} 条已变动`);
-    if (n) toast(`已删除 ${n} 条正则`, "success");
+    if (n) toast(`已删除 ${n} 条正则（本地备份留存 ${TRASH_DAYS} 天）`, "success");
     if (fail.length) toast("没删完：" + fail.join("；"), "error");
-    render();
+    setDelMode(false);
   }
-  page.querySelector(".pa-toolbar").addEventListener("click", (e) => {
+  page.addEventListener("pa-rdb-commit", () => void removeSelected(true));
+  page.querySelector(".pa-toolbar").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-r]")?.dataset.r;
-    if (b === "delmany") return void removeMany();
-    if (b !== "search" && b !== "searchclose") return;
-    const r = page.querySelector(".pa-findrow");
-    r.hidden = b === "searchclose" || !r.hidden;
-    if (r.hidden) {
+    if (b === "delmany") return void setDelMode(!st.delMode);
+    if (b === "add") {
+      const r = await addMenu("正则", [{ label: "＋ 新建正则", value: "new" }], "导入正则文件", e.target.closest("button"));
+      if (r?.value === "new") return createRule();
+      if (r?.file) { await importFile(r.file, "regex"); render(); }
+      return;
+    }
+    if (b === "searchclear") {
       search.value = "";
+      const c = page.querySelector('[data-r="searchclear"]'); if (c) c.hidden = true;
       if (st.query) { st.query = ""; render(); }
-    } else search.focus();
+      softFocus(search);
+      return;
+    }
+    if (b !== "search" && b !== "searchclose") return;
+    const bar = page.querySelector(".pa-toolbar");
+    const r = page.querySelector(".pa-findrow");
+    const open = b === "search" && r.hidden;
+    r.hidden = !open;
+    bar.classList.toggle("pa-q-active", open);
+    if (!open) {
+      search.value = "";
+      const c = page.querySelector('[data-r="searchclear"]'); if (c) c.hidden = true;
+      if (st.query) { st.query = ""; render(); }
+    } else softFocus(search);
   });
   onSearchInput(search, () => { st.query = search.value; render(); });
   const off = onDraftChange((name, kind) => {

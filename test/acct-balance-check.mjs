@@ -1,4 +1,4 @@
-// 2.9.6 账户余额：中转站的密钥不限额度时，用站点「个人设置」中的用户 ID 和系统访问令牌查整个账户的余额（/api/user/self）。
+// 2.11.4 账户余额：中转站的密钥不限额度时，用站点「个人设置」中的用户 ID 和系统访问令牌查整个账户的余额（/api/user/self）。
 // 先构建并在仓库根目录运行 8765 静态服务。用法：PW_CHROME=/usr/bin/chromium node test/acct-balance-check.mjs
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -32,31 +32,31 @@ try {
     r.fulfill({ json: { error: true } });
   });
   await page.goto('http://127.0.0.1:8765/test/site/index.html');
-  await page.waitForFunction(() => window.__presetAtelier?.open);
+  await page.waitForFunction(() => window.__mcdonalds?.open);
   await page.evaluate(async () => {
     const sec = await import('/test/site/scripts/secrets.js');
     sec.secret_state.api_key_custom.push({ id: 'k1', value: 'est', active: true });
     // s2：旧版本填的令牌只在本浏览器里，打开后应存进酒馆密钥库
-    localStorage.setItem('presetAtelier:key:default-user:s2.acct', 'tok-old');
-    window.SillyTavern.getContext().extensionSettings.presetAtelier = { sites: [
+    localStorage.setItem('mcdonalds:key:default-user:s2.acct', 'tok-old');
+    window.SillyTavern.getContext().extensionSettings.mcdonalds = { sites: [
       { id: 's1', name: '月栖', source: 'custom', url: 'https://example.com/v1', model: 'claude-x', models: [], secretId: 'k1', keyMask: 'sk-…1' },
       { id: 's2', name: '梧桐', source: 'custom', url: 'https://wt.example.com/v1', model: 'm', models: [], acct: { uid: '9', localId: 's2.acct' } }], activeSiteId: 's1' };
-    window.__presetAtelier.open('conn');
+    window.__mcdonalds.open('conn');
   });
   const bal = page.locator('.pa-live .pa-bal');
   await bal.waitFor();
-  const S = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier);
+  const S = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds);
   const vault = () => page.evaluate(async () => (await import('/test/site/scripts/secrets.js')).secret_state.api_key_custom.map((x) => ({ ...x })));
-  await page.waitForFunction(() => !!window.SillyTavern.getContext().extensionSettings.presetAtelier.sites[1].acct.secretId);
+  await page.waitForFunction(() => !!window.SillyTavern.getContext().extensionSettings.mcdonalds.sites[1].acct.secretId);
   const s2 = (await S()).sites[1];
   assert.deepEqual([s2.acct.uid, s2.acct.localId], ['9', undefined]);
-  assert.equal(await page.evaluate(() => localStorage.getItem('presetAtelier:key:default-user:s2.acct')), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem('mcdonalds:key:default-user:s2.acct')), null);
   assert.ok((await vault()).some((x) => x.id === s2.acct.secretId && /梧桐·系统访问令牌/.test(x.label)));
   ok('以前只存在本浏览器的令牌：打开连接页后存进酒馆密钥库，别的设备也能用');
   await bal.locator('[data-a=balq]').click();
   await page.waitForFunction(() => /不限额度/.test(document.querySelector('.pa-live .pa-bal')?.textContent || ''));
-  assert.match(await bal.innerText(), /自动查账户余额/);
-  ok('不限额度的密钥：余额卡片上有「自动查账户余额」');
+  assert.match(await bal.innerText(), /账户设置/);
+  ok('不限额度的密钥：「自动」一行有「账户设置」');
 
   await bal.locator('[data-a=balacct]').click();
   await page.locator('.pa-sheet:has-text("查询账户余额") .pa-btn-primary').click();
@@ -97,7 +97,7 @@ try {
 
   // 换了设备：本浏览器没有令牌留底、酒馆也不让读回，仍经酒馆后台查到
   blockDirect = false; exposure = false; via.length = 0;
-  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('presetAtelier:keycopy:')) localStorage.removeItem(k); });
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('mcdonalds:keycopy:')) localStorage.removeItem(k); });
   self = { quota: 39500000, used_quota: 12835000 };
   await bal.locator('[data-a=balq]').click();
   await page.waitForFunction(() => /\$79\.00/.test(document.querySelector('.pa-live .pa-bal')?.textContent || ''));

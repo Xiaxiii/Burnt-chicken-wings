@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { choose } from './choose.mjs';
 const URL = process.env.PA_TEST_URL || 'http://127.0.0.1:8765/test/site/index.html';
-const KEY = 'presetAtelier:reply-format';
+const KEY = 'mcdonalds:reply-format';
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const errors = [];
 const ok = (message) => console.log('✓', message);
@@ -30,8 +30,8 @@ async function openPage({ interfaces = true, mobile = false } = {}) {
     });
   });
   await page.goto(URL);
-  await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
-  await page.evaluate(() => window.__presetAtelier.open('cot'));
+  await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+  await page.evaluate(() => window.__mcdonalds.open('cot'));
   return page;
 }
 // 2.8.1 正文格式检查在「检查 → 回复」单页；设置改动即保存（离开输入框、点勾选框时）
@@ -42,7 +42,7 @@ const close = async (page, save = false) => {
   if (save) { await page.evaluate(() => document.activeElement?.blur?.()); await page.waitForTimeout(150); }
   await page.click('.pa-tabs [data-nav="preset"]');
 };
-const settings = (page) => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.replyGuard);
+const settings = (page) => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.replyGuard);
 const reminder = (page) => page.evaluate((key) => window.__replyPrompts[key] || '', KEY);
 const generate = (page, type = 'normal', dryRun = false) => page.evaluate(async ({ type, dryRun }) => {
   const c = window.SillyTavern.getContext();
@@ -65,9 +65,11 @@ try {
   await tab(page, 'check');
   await page.click('[data-r=latest]');
   assert.match(await page.locator('[data-r=result]').innerText(), /缺少完整的 <content>/);
+  await page.locator('[data-r=mode][data-m=paste]').first().click().catch(() => {}); // 2.12.17 先切到「粘贴文字」
   await page.fill('[data-r=sample]', '<content>正文<think>内部分析</think></content>');
   await page.click('[data-r=paste]');
   assert.match(await page.locator('[data-r=result]').innerText(), /正文内部出现/);
+  await page.locator('[data-r=mode][data-m=paste]').first().click().catch(() => {}); // 2.12.17 先切到「粘贴文字」
   await page.fill('[data-r=sample]', '<think><content>正文</content></think>');
   await page.click('[data-r=paste]');
   assert.match(await page.locator('[data-r=result]').innerText(), /吞入思考区/);
@@ -81,6 +83,7 @@ try {
   await page.fill('[data-r=required]', '摘要，状态、摘要');
   await page.fill('[data-r=thinking]', '分析区');
   await tab(page, 'check');
+  await page.locator('[data-r=mode][data-m=paste]').first().click().catch(() => {}); // 2.12.17 先切到「粘贴文字」
   await page.fill('[data-r=sample]', '<分析区>内部文字</分析区><正文>故事正文</正文><摘要>概述</摘要><状态>晴</状态>');
   await page.click('[data-r=paste]');
   assert.match(await page.locator('[data-r=result]').innerText(), /未发现配置范围内的格式问题/);
@@ -93,6 +96,7 @@ try {
   await tab(page, 'auto');
   await page.check('[data-r=enabled]');
   await tab(page, 'check');
+  await page.locator('[data-r=mode][data-m=paste]').first().click().catch(() => {}); // 2.12.17 先切到「粘贴文字」
   await page.fill('[data-r=sample]', '仅供手检的未保存样本');
   await close(page, true);
   assert.deepEqual((await settings(page))[active], { bodyTag: '正文', requiredTags: ['摘要', '状态'], thinkingTag: '分析区', enabled: true });
@@ -133,8 +137,9 @@ try {
   await page.evaluate((name) => {
     window.__mock.names.push(name);
     window.__mock.presets.push(structuredClone(window.__mock.presets[0]));
-    window.__presetAtelier.open('cot');
+    window.__mcdonalds.open('cot');
   }, second);
+  await page.waitForTimeout(200); // 2.15.0 换页时上一页淡出 130ms，期间它的预设框还在，等它收起
   await choose(page, '.pa-picker-slot:visible .pa-namebtn', second);
   await dialog(page);
   await tab(page, 'rules');
@@ -165,6 +170,7 @@ try {
   await fallback.evaluate(() => { window.SillyTavern.getContext().chat = [{ is_user: false, mes: '开场白' }, { is_system: true, mes: '系统' }, { is_user: true, mes: '用户' }]; });
   await fallback.click('[data-r=latest]');
   assert.match(await fallback.locator('[data-r=result]').innerText(), /没有可检查的 AI 回复/);
+  await fallback.locator('[data-r=mode][data-m=paste]').first().click().catch(() => {}); // 2.12.17 先切到「粘贴文字」
   await fallback.fill('[data-r=sample]', '<content>手检正常</content>');
   await fallback.click('[data-r=paste]');
   assert.match(await fallback.locator('[data-r=result]').innerText(), /未发现配置范围内的格式问题/);
@@ -174,6 +180,7 @@ try {
 
   const mobile = await openPage({ mobile: true });
   await dialog(mobile);
+  await mobile.waitForTimeout(400); // 2.14.0 换页有滑入动效，等它走完再量位置
   const layout = await mobile.locator('[data-page=reply] .pa-scroll').evaluate((sheet) => {
     const rect = sheet.getBoundingClientRect();
     return { width: innerWidth, left: rect.left, right: rect.right, overflow: sheet.scrollWidth > sheet.clientWidth + 2, fields: [...sheet.querySelectorAll('input:not([type=checkbox]),textarea')].map((field) => { const r = field.getBoundingClientRect(); return { left: r.left, right: r.right }; }) };
@@ -182,6 +189,7 @@ try {
   assert.equal(layout.overflow, false);
   assert.ok(layout.fields.every((field) => field.left >= -1 && field.right <= layout.width + 1));
   assert.equal(await mobile.locator('[data-r=latest]').isVisible(), true, '移动端可使用最近回复检测');
+  await mobile.locator('[data-r=mode][data-m=paste]').first().click().catch(() => {}); // 2.12.17 先切到「粘贴文字」
   assert.equal(await mobile.locator('[data-r=paste]').isVisible(), true, '移动端可使用粘贴检测');
   await mobile.fill('[data-r=sample]', '<content>移动端正文</content>');
   await mobile.click('[data-r=paste]');

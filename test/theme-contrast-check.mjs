@@ -28,14 +28,16 @@ function actualSurfaces() {
     return value.startsWith('color(srgb') ? [nums[0] * 255, nums[1] * 255, nums[2] * 255, nums[3] ?? 1] : [...nums.slice(0, 3), nums[3] ?? 1];
   };
   const mix = (fg, bg, alpha = fg[3]) => [0, 1, 2].map(i => fg[i] * alpha + bg[i] * (1 - alpha));
-  const root = document.getElementById('pa-root');
-  return [...root.querySelectorAll('.pa-sheet .pa-item-on,.pa-sheet .pa-item-name,.pa-sheet .pa-hint,.pa-sheet .pa-mode.on b,.pa-sheet .pa-mode.on small,.pa-sheet .pa-snip,.pa-sheet .pa-input,.pa-sheet .pa-select')].map(node => {
+  const root = document.getElementById('mcd-root');
+  return [...root.querySelectorAll('.pa-sheet .pa-item-on,.pa-sheet .pa-item-name,.pa-sheet .pa-hint,.pa-sheet .pa-mode.on b,.pa-sheet .pa-mode.on small,.pa-sheet .pa-snip,.pa-sheet .pa-input,.pa-sheet .pa-select,.pa-sheet .pa-grp-seg button')].filter(node => getComputedStyle(node).visibility !== 'hidden').map(node => { // 2.12.20 收起的抽屉里看不见的字不算
     const chain = [];
     for (let current = node; current; current = current.parentElement) chain.unshift(current);
     let bg = [255, 255, 255];
     const groups = [];
     for (const current of chain) {
       const cs = getComputedStyle(current);
+      // 2.14.0 弹窗半透明：遮罩后面实际是面板，不是网页底色，先垫上面板的底色
+      if (current.classList.contains('pa-sheet-mask')) bg = mix(parse(getComputedStyle(root.querySelector('.pa-shell')).backgroundColor), bg);
       groups.push({ behind: bg, opacity: Number(cs.opacity) });
       bg = mix(parse(cs.backgroundColor), bg);
     }
@@ -55,7 +57,7 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     await page.route('**/index.js?*', route => route.fulfill({ contentType: 'text/javascript', body: source }));
     await page.goto(process.env.BCW_TEST_URL || 'http://127.0.0.1:8765/test/site/index.html');
-    await page.waitForFunction(() => window.__presetAtelier?.open);
+    await page.waitForFunction(() => window.__mcdonalds?.open);
     await page.evaluate(() => {
       const prompt = (identifier, name) => ({ identifier, name, content: '只写动作和对白。', role: 'system', marker: false, system_prompt: false });
       const make = (names, gid) => {
@@ -69,8 +71,8 @@ try {
       Object.assign(m.live, structuredClone(m.presets.at(-1)));
       // 2.7.1 默认配色为「素」，这里检查跟随酒馆主题
       const st = window.SillyTavern.getContext().extensionSettings;
-      Object.assign(st.presetAtelier || (st.presetAtelier = {}), { theme: 'follow', ui271: true });
-      window.__presetAtelier.open('suture');
+      Object.assign(st.mcdonalds || (st.mcdonalds = {}), { theme: 'follow', ui271: true, sutureLayout: 'split' });
+      window.__mcdonalds.open('suture');
     });
     await choose(page, '.pa-src-name', '对比度来源');
     await choose(page, '.pa-dst-picker .pa-namebtn', '对比度目标');
@@ -80,7 +82,12 @@ try {
     await page.waitForSelector('.pa-item-on input');
     assert.equal(await page.locator('.pa-item-on input').count(), 2);
     await page.locator('.pa-item-head').first().click();
+    await page.waitForTimeout(300);
     await page.locator('.pa-item').first().locator('.pa-body summary').click();
+    // 2.12.20 缝后开启是条目右边的拨杆；复选框的配色改看「详情」里的「名称后注明来源」
+    await page.click('.pa-review [data-g=more]');
+    await page.waitForTimeout(300);
+    await page.locator('.pa-review [data-g=from]').check();
     await page.locator('.pa-sheet').evaluate(async node => { await Promise.all(node.getAnimations().map(a => a.finished)); });
 
     // 模拟截图中的外部美化：原生复选框被强制画成白色长方块。
@@ -92,16 +99,17 @@ try {
         for (const [key, value] of Object.entries({ SmartThemeBlurTintColor: `rgb(${theme.bg.join(',')})`, SmartThemeBodyColor: theme.text, SmartThemeQuoteColor: theme.accent, SmartThemeEmColor: theme.em })) document.body.style.setProperty('--' + key, value);
       }, theme);
       await page.waitForFunction(theme => {
-        const root = document.getElementById('pa-root');
+        const root = document.getElementById('mcd-root');
         return root.style.getPropertyValue('--pa-tint') === `rgb(${theme.bg.join(', ')})` && root._paThemeSignature.includes(theme.text);
       }, theme);
+      await page.waitForTimeout(400); // 2.14.0 按钮底色有过渡动画，等它走完再读
       const colors = await page.evaluate(() => {
-        const root = document.getElementById('pa-root'), label = root.querySelector('.pa-item-on'), input = label.querySelector('input');
+        const root = document.getElementById('mcd-root'), label = root.querySelector('.pa-tc-from .pa-inline-check'), input = label.querySelector('input');
         const cs = getComputedStyle(root), ctl = getComputedStyle(input), button = getComputedStyle(root.querySelector('.pa-sheet-actions .pa-btn-primary'));
-        return { text: getComputedStyle(label).color, title: getComputedStyle(root.querySelector('.pa-item-name')).color, badge: getComputedStyle(root.querySelector('.pa-item-meta .pa-chip')).color, dim: cs.getPropertyValue('--pa-dim'), accent: ctl.backgroundColor, ink: button.color, primary: button.backgroundColor, border: ctl.borderColor, width: ctl.width, height: ctl.height, appearance: ctl.appearance, image: ctl.backgroundImage, shadow: ctl.boxShadow, filter: ctl.filter, mask: ctl.maskImage, pseudo: getComputedStyle(input, '::before').content, shellBlur: getComputedStyle(root.querySelector('.pa-shell')).backdropFilter, sheetBlur: getComputedStyle(root.querySelector('.pa-sheet')).backdropFilter };
+        return { text: getComputedStyle(label).color, title: getComputedStyle(root.querySelector('.pa-item-name')).color, badge: getComputedStyle(root.querySelector('.pa-item-meta .pa-item-sub')).color, dim: cs.getPropertyValue('--pa-dim'), accent: ctl.backgroundColor, ink: button.color, primary: button.backgroundColor, border: ctl.borderColor, width: ctl.width, height: ctl.height, appearance: ctl.appearance, image: ctl.backgroundImage, shadow: ctl.boxShadow, filter: ctl.filter, mask: ctl.maskImage, pseudo: getComputedStyle(input, '::before').content, shellBlur: getComputedStyle(root.querySelector('.pa-shell')).backdropFilter, sheetBlur: getComputedStyle(root.querySelector('.pa-sheet')).backdropFilter };
       });
       assert.ok(ratio(rgb(colors.text), theme.bg) >= 4.5, theme.name + ': 开启标签可读');
-      assert.equal(await page.evaluate(() => document.getElementById('pa-root').classList.contains('pa-guard')), true, theme.name + ': 检测到宿主强改字色');
+      assert.equal(await page.evaluate(() => document.getElementById('mcd-root').classList.contains('pa-guard')), true, theme.name + ': 检测到宿主强改字色');
       assert.ok(ratio(rgb(colors.title), theme.bg) >= 4.5, theme.name + ': 标题不受宿主 span 字色污染');
       assert.ok(ratio(rgb(colors.badge), theme.bg) >= 4.5, theme.name + ': 标签保持自己的主题色');
       assert.ok(ratio(rgb(colors.dim), theme.bg) >= 4.5, theme.name + ': 次级说明可读');
@@ -112,30 +120,23 @@ try {
       assert.equal(colors.width, '17px'); assert.equal(colors.height, '17px');
       assert.equal(colors.shadow, 'none'); assert.equal(colors.filter, 'none'); assert.equal(colors.mask, 'none');
       assert.equal(colors.pseudo, 'none');
-      assert.equal(colors.shellBlur, 'none'); assert.equal(colors.sheetBlur, 'none');
+      assert.equal(colors.shellBlur, 'none'); assert.equal(colors.sheetBlur, 'none'); // 2.14.2 弹窗的磨砂来自遮罩，弹窗本身不再模糊
       const actual = await page.evaluate(actualSurfaces);
-      assert.ok(actual.some(x => x.name.includes('/SELECT/')), '真实预览包含分组下拉框');
+      assert.ok(actual.some(x => x.name.includes('/BUTTON/') && x.name !== ''), '真实预览包含「归入分组」分段按钮'); // 2.13.0 下拉框改成分段按钮
       assert.ok(actual.some(x => x.name.includes('/INPUT/')), '展开条目包含标题输入框');
       assert.ok(actual.some(x => x.name.includes('/TEXTAREA/')), '展开完整正文包含文本框');
       for (const surface of actual) assert.ok(ratio(surface.painted, surface.bg) >= 4.5, `${theme.name}: ${surface.name} 在实际叠加表面上的对比度 ${ratio(surface.painted, surface.bg).toFixed(3)}`);
-      const enabled = page.locator('.pa-item-on input').first();
+      await page.locator('.pa-item-on input').first().uncheck();
+      const enabled = page.locator('.pa-review [data-g=from]');
       await enabled.uncheck();
       const off = await enabled.evaluate(e => ({ border: getComputedStyle(e).borderColor, image: getComputedStyle(e).backgroundImage }));
       assert.ok(ratio(rgb(off.border), theme.bg) >= 3, theme.name + ': 未选边框可分辨');
       assert.equal(off.image, 'none');
-      const total = page.locator('.pa-sheet [data-enable-toggle]');
-      assert.equal(await total.evaluate(e => e.indeterminate), true, '总开关表示部分开启');
-      await page.waitForFunction(() => {
-        const track = document.querySelector('.pa-sheet [data-enable-toggle]')?.nextElementSibling;
-        return track && getComputedStyle(track, '::after').transform === 'matrix(1, 0, 0, 1, 8, 0)';
-      });
-      const mixed = await total.evaluate(e => {
-        const track = e.nextElementSibling;
-        return { border: getComputedStyle(track).borderColor, style: getComputedStyle(track).borderStyle, knob: getComputedStyle(track, '::after').backgroundColor };
-      });
-      assert.equal(mixed.style, 'dashed');
-      assert.ok(ratio(rgb(mixed.border), theme.bg) >= 3, theme.name + ': 混合状态边框清晰');
-      assert.ok(ratio(rgb(mixed.knob), theme.bg) >= 3, theme.name + ': 居中滑块清晰');
+      // 2.12.17 缝后开关是「全关 | 按来源 | 全开」三段：逐条改过后哪段都不亮，三段的字都看得清
+      const segs = page.locator('.pa-sheet [data-enable]');
+      assert.equal(await segs.count(), 3, '缝后开关是三段');
+      assert.equal(await page.locator('.pa-sheet [data-enable="on"][aria-pressed="true"], .pa-sheet [data-enable="off"][aria-pressed="true"]').count(), 0, '部分开启时全开、全关都不亮');
+      for (const c of await segs.evaluateAll(xs => xs.map(x => getComputedStyle(x).color))) assert.ok(ratio(rgb(c), theme.bg) >= 3, theme.name + ': 三段的字清晰');
       await enabled.check();
       assert.equal(await enabled.isChecked(), true, '外观保护不影响开关操作');
       if (theme.name === '浅色' || theme.name === '深色') await page.screenshot({ path: new URL(`./shots/theme-contrast-${mobile ? 'phone' : 'desktop'}-${theme.name === '浅色' ? 'light' : 'dark'}.png`, import.meta.url).pathname });
@@ -144,33 +145,34 @@ try {
     // 内置浅色/深色主题也在同一个真实预览中测量实际叠加表面。
     for (const theme of ['night', 'goose']) {
       await page.evaluate(theme => {
-        window.SillyTavern.getContext().extensionSettings.presetAtelier.theme = theme;
-        window.__presetAtelier.open('suture');
+        window.SillyTavern.getContext().extensionSettings.mcdonalds.theme = theme;
+        window.__mcdonalds.open('suture');
       }, theme);
+      await page.waitForTimeout(400); // 2.14.0 换配色后按钮颜色有过渡，等它走完
       for (const surface of await page.evaluate(actualSurfaces)) assert.ok(ratio(surface.painted, surface.bg) >= 4.5, `${theme}: ${surface.name} 在实际表面上的对比度 ${ratio(surface.painted, surface.bg).toFixed(3)}`);
       const palette = await page.evaluate(() => {
-        const cs = getComputedStyle(document.getElementById('pa-root'));
+        const cs = getComputedStyle(document.getElementById('mcd-root'));
         return ['thread', 'on-accent'].map(k => cs.getPropertyValue('--pa-' + k));
       });
       assert.ok(ratio(rgb(palette[0]), rgb(palette[1])) >= 4.5);
     }
     await page.evaluate(() => {
-      window.SillyTavern.getContext().extensionSettings.presetAtelier.theme = 'follow';
-      window.__presetAtelier.open('suture');
+      window.SillyTavern.getContext().extensionSettings.mcdonalds.theme = 'follow';
+      window.__mcdonalds.open('suture');
     });
     // 仅关闭预览，不确认缝合；主题变换不能修改预设数据。
     await page.click('.pa-sheet-actions .pa-btn:not(.pa-btn-primary)');
     assert.equal(await page.evaluate(() => window.__saved || 0), 0);
     await page.click('[data-g=close]');
     await page.evaluate(() => {
-      const root = document.getElementById('pa-root');
+      const root = document.getElementById('mcd-root');
       window.__themeHiddenBefore = root._paThemeSignature;
       document.body.style.setProperty('--SmartThemeBlurTintColor', 'rgb(249, 241, 228)');
     });
     await page.waitForTimeout(60);
-    assert.equal(await page.evaluate(() => document.getElementById('pa-root')._paThemeSignature === window.__themeHiddenBefore), true, '隐藏后不再测量和重算主题');
-    await page.evaluate(() => window.__presetAtelier.open('organize'));
-    await page.waitForFunction(() => document.getElementById('pa-root').style.getPropertyValue('--pa-tint') === 'rgb(249, 241, 228)');
+    assert.equal(await page.evaluate(() => document.getElementById('mcd-root')._paThemeSignature === window.__themeHiddenBefore), true, '隐藏后不再测量和重算主题');
+    await page.evaluate(() => window.__mcdonalds.open('organize'));
+    await page.waitForFunction(() => document.getElementById('mcd-root').style.getPropertyValue('--pa-tint') === 'rgb(249, 241, 228)');
     assert.deepEqual(errors, []);
     await page.close();
   }

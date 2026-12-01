@@ -2,7 +2,7 @@
 // 1.3.9：「花田」「晴野」为油画感渐变背景，替换原来的豆沙粉、雾霾蓝（沿用原 id，已选的设置不受影响）。
 // 2.3.8：「芽体」「菌落」为清透油画底 + 毛玻璃面板（glass）；去掉「春芽」。
 // 自定义背景图存在本浏览器的 IndexedDB，不写进酒馆设置文件，不影响酒馆加载速度。
-// 2.7.1 「素」为改版后的默认配色：暖灰白底、近黑强调色。2.9.14 去掉「墨」，深色只留夜雾
+// 2.7.1 「素」为改版后的默认配色：暖灰白底、近黑强调色。2.11.17 去掉「墨」，深色只留夜雾
 var THEMES = [
   { id: "su", name: "素", sub: "暖灰白底，默认", dots: ["#FFFFFF", "#EEEDE8", "#1B1A18"] },
   { id: "follow", name: "跟随酒馆主题", sub: "使用酒馆的配色" },
@@ -90,7 +90,8 @@ function watchTheme(root) {
     lastKey = key;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      if (!root.hidden && root.isConnected) jankTime("跟随酒馆配色", () => applyTheme(root));
+      // 2.12.27 关面板淡出的 160ms 里也不重算（面板已经在退场）
+      if (!root.hidden && root.isConnected && !root.classList.contains("pa-closing")) jankTime("跟随酒馆配色", () => applyTheme(root));
     });
   };
   // 不观察条目、聊天内容或整个 DOM 子树；宿主换主题时只合并处理一次。
@@ -125,23 +126,23 @@ function hostForcesText(root) {
   return forced;
 }
 function guardRules() {
-  if (document.getElementById("pa-guard-style")) return;
-  const sheet = document.getElementById("pa-style")?.sheet;
+  if (document.getElementById("mcd-guard-style")) return;
+  const sheet = document.getElementById("mcd-style")?.sheet;
   if (!sheet) return;
-  const out = ["#pa-root.pa-guard :where(b, strong, p, span, label, small, em, i, details, summary, li, dt, dd, div, h1, h2, h3, h4, h5, a, code, pre, td, th, article, header, section) { color: inherit !important; -webkit-text-fill-color: currentColor !important; }"];
+  const out = ["#mcd-root.pa-guard :where(b, strong, p, span, label, small, em, i, details, summary, li, dt, dd, div, h1, h2, h3, h4, h5, a, code, pre, td, th, article, header, section) { color: inherit !important; -webkit-text-fill-color: currentColor !important; }"];
   const walk = (rules, wrap) => {
     for (const rule of rules) {
       const at = rule instanceof CSSMediaRule ? "@media" : typeof CSSSupportsRule !== "undefined" && rule instanceof CSSSupportsRule ? "@supports" : "";
       if (at) { walk(rule.cssRules, (t) => wrap(`${at} ${rule.conditionText} { ${t} }`)); continue; }
       const sel = rule.selectorText, color = rule.style?.getPropertyValue("color");
-      if (!sel || !color || !sel.includes("#pa-root")) continue;
+      if (!sel || !color || !sel.includes("#mcd-root")) continue;
       const fill = rule.style.getPropertyValue("-webkit-text-fill-color") || "currentColor";
-      out.push(wrap(`${sel.replaceAll("#pa-root", "#pa-root.pa-guard")} { color: ${color} !important; -webkit-text-fill-color: ${fill} !important; }`));
+      out.push(wrap(`${sel.replaceAll("#mcd-root", "#mcd-root.pa-guard")} { color: ${color} !important; -webkit-text-fill-color: ${fill} !important; }`));
     }
   };
   walk(sheet.cssRules, (t) => t);
   const style = document.createElement("style");
-  style.id = "pa-guard-style";
+  style.id = "mcd-guard-style";
   style.textContent = out.join("\n");
   document.head.append(style);
   if (typeof cleanups !== "undefined") cleanups.push(() => style.remove());
@@ -164,7 +165,7 @@ function themePrefs() {
     s.ui271 = true;
     if (typeof saveSettings === "function") saveSettings();
   }
-  // 2.9.14 去掉「墨」，选过的换成夜雾
+  // 2.11.17 去掉「墨」，选过的换成夜雾
   if (s.theme === "mo") {
     s.theme = "night";
     if (typeof saveSettings === "function") saveSettings();
@@ -180,7 +181,7 @@ function effectiveTheme() {
   if (!(followSystem && systemDark())) return theme;
   return "night";
 }
-function applyTheme(root) {
+function applyTheme(root, overrideId) {
   if (!root) return;
   watchTheme(root);
   root.classList.remove("pa-guard");
@@ -188,7 +189,7 @@ function applyTheme(root) {
     guardRules();
     root.classList.add("pa-guard");
   }
-  const id = effectiveTheme();
+  const id = overrideId || effectiveTheme();
   root.dataset.theme = id;
   applyFontSize(root);
   const theme = THEMES.find((t) => t.id === id);
@@ -199,7 +200,7 @@ function applyTheme(root) {
   const signature = JSON.stringify([id, ...(id === "follow" ? hostColors : [])]);
   if (root._paThemeSignature === signature) return applyBackground(root);
   root._paThemeSignature = signature;
-  for (const key of ["text", "dim", "em", "thread", "on-accent", "control-border", "checkmark", "warn", "warn-hue", "ok"]) root.style.removeProperty(`--pa-${key}`);
+  for (const key of ["text", "dim", "em", "thread", "on-accent", "on-warn", "control-border", "checkmark", "warn", "warn-hue", "ok"]) root.style.removeProperty(`--pa-${key}`);
   if (id !== "follow") {
     root.style.removeProperty("--pa-tint");
     root.style.removeProperty("--pa-input-bg");
@@ -237,20 +238,25 @@ function applyTheme(root) {
     root.style.setProperty("--pa-thread", themeRgb(accent));
   }
   surfaces = surfaceColors();
-  const ink = themeContrast(accent, { r: 255, g: 255, b: 255 }) >= themeContrast(accent, { r: 0, g: 0, b: 0 }) ? "#ffffff" : "#000000";
+  const inkOn = (bg) => themeContrast(bg, { r: 255, g: 255, b: 255 }) >= themeContrast(bg, { r: 0, g: 0, b: 0 }) ? "#ffffff" : "#000000";
+  const ink = inkOn(accent);
+  const warnColor = readableThemeColor(requestedWarn, surfaces, 4.5);
   for (const [key, value] of Object.entries({
     text, thread: accent,
-    dim: readableThemeColor(themeMix(text, base, .68), surfaces, 4.5),
+    dim: readableThemeColor(color("dim", themeMix(text, base, .68)), surfaces, 4.5),
     em: readableThemeColor(color("em", text), surfaces, 4.5),
     "control-border": readableThemeColor(themeMix(text, base, .6), surfaces, 3),
-    warn: readableThemeColor(requestedWarn, surfaces, 4.5),
+    warn: warnColor,
     ok: readableThemeColor(color("ok", { r: 111, g: 179, b: 138 }), surfaces, 4.5)
   })) root.style.setProperty(`--pa-${key}`, themeRgb(value));
   // 2.5.0 警告色为了字够清楚会被调亮、调暗（深色主题里接近白色），浅色底用主题原本的色相
   root.style.setProperty("--pa-warn-hue", themeRgb(requestedWarn));
   root.style.setProperty("--pa-on-accent", ink);
+  // 危险按钮底色是 --pa-warn，字色按它单独取黑白
+  root.style.setProperty("--pa-on-warn", inkOn(warnColor));
   root.style.setProperty("--pa-checkmark", `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-5' fill='none' stroke='${ink.replace("#", "%23")}' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`);
   root.style.colorScheme = themeLuminance(base) > .179 ? "light" : "dark";
+  if (typeof syncSettingsCardTheme === "function") syncSettingsCardTheme();
   applyBackground(root);
 }
 // 自定义背景图：图片上盖一层主题底色，浓度可调，保证文字清楚
@@ -275,7 +281,7 @@ async function applyBackground(root) {
     root.style.setProperty("--pa-bg-veil", `rgba(${tint.r}, ${tint.g}, ${tint.b}, ${veil})`);
     root.classList.add("pa-has-bg");
   } catch (e) {
-    console.warn("[焦香鸡翅] 背景图读取失败", e);
+    console.warn("[麦当劳] 背景图读取失败", e);
     root.classList.remove("pa-has-bg");
   }
 }
@@ -331,18 +337,61 @@ function trimBorders(bmp) {
   const x = Math.floor(left * s), y = Math.floor(top * s);
   return { x, y, w: Math.min(bmp.width - x, Math.ceil((right - left + 1) * s)), h: Math.min(bmp.height - y, Math.ceil((bottom - top + 1) * s)) };
 }
+// 2.15.7 美化切换动效：统一使用「静谧呼吸」（600ms 柔缓漫融，旧层实心防透底，护眼不闪）
+var THEME_TRANSITION = { id: "dawn", name: "静谧呼吸", ms: 600 };
 function themeCards() {
   const { theme: cur, followSystem } = themePrefs();
-  const head = `<div class="pa-hrow"><h3 class="pa-h">配色</h3>
+  const head = `<div class="pa-hrow"><h3 class="pa-h pa-set-group">配色</h3>
       <label class="pa-hswitch"><span>跟随系统</span><span class="pa-switch"><input type="checkbox" data-follow-system ${followSystem ? "checked" : ""}><i></i></span></label></div>
     ${followSystem ? '<small class="pa-dim pa-look-note">系统为深色时用夜雾</small>' : ""}`;
-  return `${head}<div class="pa-themes">${THEMES.map((t) => {
+  const cards = `<div class="pa-themes">${THEMES.map((t) => {
     const dots = t.dots || ["var(--SmartThemeBlurTintColor, #333)", "var(--SmartThemeQuoteColor, #e0a24a)", "var(--SmartThemeBodyColor, #ddd)"];
     const style = t.dots && !t.paint ? `background:${t.dots[0]};color:${t.dots[2]};border-color:${t.dots[1]}55` : t.paint ? `color:${t.fg || t.dots[2]};border-color:${t.dots[1]}55` : "";
-    return `<button class="pa-theme${t.paint ? ` pa-paint-${t.id}` : ""}" data-theme-id="${t.id}" aria-pressed="${t.id === cur}" title="${esc(t.sub)}" style="${style}">
+    return `<button type="button" class="pa-theme${t.paint ? ` pa-paint-${t.id}` : ""}" data-theme-id="${t.id}" aria-pressed="${t.id === cur}" title="${esc(t.sub)}" style="${style}">
         <span class="pa-theme-dots">${dots.map((c2) => `<i style="background:${c2}"></i>`).join("")}</span>
         <b>${esc(t.name)}</b></button>`;
   }).join("")}</div>`;
+  return `${head}${cards}`;
+}
+function crossfadeTheme(root) {
+  if (!root || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  clearTimeout(root._paXfadeTimer);
+  root.classList.add("pa-theme-xfade");
+  root._paXfadeTimer = setTimeout(() => root.classList.remove("pa-theme-xfade"), 420);
+}
+var activeThemeVt = null;
+var themeFxSeq = 0;
+function switchThemeWithFx(root, applyFn) {
+  if (!root || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    applyFn();
+    return;
+  }
+  const docEl = document.documentElement;
+  if (typeof document.startViewTransition === "function") {
+    const seq = ++themeFxSeq;
+    try { activeThemeVt?.skipTransition?.(); } catch {}
+    docEl.dataset.paVt = THEME_TRANSITION.id;
+    root.style.viewTransitionName = "pa-shell";
+    try {
+      const vt = document.startViewTransition(() => {
+        applyFn();
+      });
+      activeThemeVt = vt;
+      vt.finished.catch(() => {}).finally(() => {
+        if (seq !== themeFxSeq) return;
+        delete docEl.dataset.paVt;
+        root.style.viewTransitionName = "";
+        activeThemeVt = null;
+      });
+      return;
+    } catch {
+      delete docEl.dataset.paVt;
+      root.style.viewTransitionName = "";
+      activeThemeVt = null;
+    }
+  }
+  crossfadeTheme(root);
+  applyFn();
 }
 function bindThemeCards(box, after) {
   box.addEventListener("click", (e) => {
@@ -351,7 +400,8 @@ function bindThemeCards(box, after) {
     themePrefs();
     settings().theme = b.dataset.themeId;
     saveSettings();
-    applyTheme(document.getElementById("pa-root"));
+    const root = document.getElementById("mcd-root");
+    switchThemeWithFx(root, () => applyTheme(root));
     box.querySelectorAll("[data-theme-id]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     after?.();
   });
@@ -361,7 +411,8 @@ function bindThemeCards(box, after) {
     themePrefs();
     settings().followSystem = t.checked;
     saveSettings();
-    applyTheme(document.getElementById("pa-root"));
+    const root = document.getElementById("mcd-root");
+    switchThemeWithFx(root, () => applyTheme(root));
     box.innerHTML = themeCards();
     box.querySelector("[data-follow-system]")?.focus({ preventScroll: true });
     after?.();
@@ -378,7 +429,7 @@ function bgPanel() {
     </div>`;
 }
 function bindBgPanel(box, rerender) {
-  const root = () => document.getElementById("pa-root");
+  const root = () => document.getElementById("mcd-root");
   box.addEventListener("change", async (e) => {
     const t = e.target.closest("[data-bg]");
     if (!t) return;
@@ -424,10 +475,12 @@ function bindBgPanel(box, rerender) {
 }
 // 1.5.0 文字大小。每台设备单独记（手机和平板常常想要不同的大小），存在本浏览器
 // 2.12.6 改成七档滑杆（同 iOS「更大字体」），第四档是标准；以前存的「小 / 标准 / 大」对应第二、四、六档
-var FS_KEY = "presetAtelier:fontSize";
+var FS_KEY = "mcdonalds:fontSize";
 var FS_STEPS = [0.85, 0.9, 0.95, 1, 1.06, 1.12, 1.2];
-var FS_STD = 3;
-var FS_OLD = { s: 1, m: 3, l: 5 };
+var FS_MIN = 85;
+var FS_MAX = 125;
+var FS_STD_PCT = 100;
+var FS_OLD = { s: 90, m: 100, l: 112 };
 function fontSizePref() {
   let v = null;
   try {
@@ -435,39 +488,65 @@ function fontSizePref() {
   } catch {
   }
   if (v in FS_OLD) return FS_OLD[v];
-  const i = Number(v);
-  return v !== null && Number.isInteger(i) && i >= 0 && i < FS_STEPS.length ? i : FS_STD;
+  const n = Number(v);
+  if (v !== null && Number.isFinite(n)) {
+    if (Number.isInteger(n) && n >= 0 && n < FS_STEPS.length) return Math.round(FS_STEPS[n] * 100);
+    if (n >= FS_MIN && n <= FS_MAX) return Math.round(n);
+  }
+  return FS_STD_PCT;
 }
-function applyFontSize(root, i = fontSizePref()) {
-  if (root) root.style.setProperty("--pa-k", String(FS_STEPS[i]));
+function applyFontSize(root, pct = fontSizePref()) {
+  const p = Math.max(FS_MIN, Math.min(FS_MAX, Math.round(Number(pct) || FS_STD_PCT)));
+  if (root) root.style.setProperty("--pa-k", String((p / 100).toFixed(2)));
 }
-function fsText(i) {
-  return i === FS_STD ? "标准" : `${Math.round(FS_STEPS[i] * 100)}%`;
+function fsText(pct) {
+  return pct === FS_STD_PCT ? "100%（标准）" : `${pct}%`;
 }
 function fontSizeSeg() {
   const cur = fontSizePref();
-  const ticks = FS_STEPS.map((_, i) => `<i${i === FS_STD ? ' class="pa-fs-std"' : ""}></i>`).join("");
-  return `<div class="pa-fs" style="--pa-fs-p:${cur / (FS_STEPS.length - 1)}">
+  const ratio = (cur - FS_MIN) / (FS_MAX - FS_MIN);
+  return `<div class="pa-fs pa-fs-smooth" style="--pa-fs-p:${ratio}">
       <span class="pa-fs-a" aria-hidden="true">小</span>
-      <div class="pa-fs-track"><input type="range" min="0" max="${FS_STEPS.length - 1}" step="1" value="${cur}" aria-label="文字大小" aria-valuetext="${fsText(cur)}"><div class="pa-fs-ticks" aria-hidden="true">${ticks}</div></div>
+      <div class="pa-fs-track pa-aui-slider">
+        <div class="pa-aui-track"><div class="pa-aui-range"></div><span class="pa-fs-stdmark" aria-hidden="true"></span></div>
+        <div class="pa-aui-thumb" aria-hidden="true"></div>
+        <input class="pa-aui-input" type="range" min="${FS_MIN}" max="${FS_MAX}" step="1" value="${cur}" aria-label="文字大小" aria-valuetext="${fsText(cur)}">
+      </div>
       <span class="pa-fs-a pa-fs-big" aria-hidden="true">大</span>
     </div>
-    <small class="pa-dim pa-fs-note"><span class="pa-fs-now">${fsText(cur)}</span> · 只对这台设备生效</small>`;
+    <div class="pa-fs-foot"><small class="pa-dim pa-fs-note"><span class="pa-fs-now">${fsText(cur)}</span> · 只对这台设备生效</small><button type="button" class="pa-link pa-fs-reset"${cur === FS_STD_PCT ? " hidden" : ""}>恢复标准</button></div>`;
 }
 function bindFontSize(box) {
-  // 拖动时整个面板跟着变，松手前就能看到效果
+  const setPct = (p, r) => {
+    const pct = Math.max(FS_MIN, Math.min(FS_MAX, Math.round(Number(p) || FS_STD_PCT)));
+    try { localStorage.setItem(FS_KEY, String(pct)); } catch {}
+    applyFontSize(document.getElementById("mcd-root"), pct);
+    if (r) {
+      r.value = String(pct);
+      r.setAttribute("aria-valuetext", fsText(pct));
+      r.closest(".pa-fs").style.setProperty("--pa-fs-p", String((pct - FS_MIN) / (FS_MAX - FS_MIN)));
+    }
+    const now = box.querySelector(".pa-fs-now");
+    if (now) now.textContent = fsText(pct);
+    const rst = box.querySelector(".pa-fs-reset");
+    if (rst) rst.hidden = pct === FS_STD_PCT;
+  };
+  box.addEventListener("pointerdown", (e) => {
+    const sl = e.target.closest?.(".pa-aui-slider");
+    if (!sl) return;
+    sl.classList.add("is-dragging");
+    const up = () => { sl.classList.remove("is-dragging"); window.removeEventListener("pointerup", up, true); window.removeEventListener("pointercancel", up, true); };
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  }, true);
   box.addEventListener("input", (e) => {
     const r = e.target.closest('.pa-fs input[type="range"]');
     if (!r) return;
-    const i = Number(r.value);
-    try {
-      localStorage.setItem(FS_KEY, String(i));
-    } catch {
-    }
-    applyFontSize(document.getElementById("pa-root"), i);
-    r.setAttribute("aria-valuetext", fsText(i));
-    r.closest(".pa-fs").style.setProperty("--pa-fs-p", String(i / (FS_STEPS.length - 1)));
-    const now = box.querySelector(".pa-fs-now");
-    if (now) now.textContent = fsText(i);
+    setPct(r.value, r);
+  });
+  box.addEventListener("click", (e) => {
+    if (!e.target.closest(".pa-fs-reset")) return;
+    const r = box.querySelector('.pa-fs input[type="range"]');
+    setPct(FS_STD_PCT, r);
   });
 }

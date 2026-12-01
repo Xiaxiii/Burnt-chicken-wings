@@ -1,4 +1,4 @@
-// 编辑条目：弹窗占 80% 高度，正文框随内容增高、整个窗口一起滚动（2.8.5）；展开按钮让正文占满整屏，再点恢复
+// 编辑条目：弹窗居中、至少占半屏高度（2.14.0；原为 80%），正文框随内容增高、整个窗口一起滚动（2.8.5）；展开按钮让正文占满整屏，再点恢复
 import { chromium } from "playwright";
 import assert from "node:assert";
 const S = new URL("./shots/", import.meta.url).pathname;
@@ -7,8 +7,8 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 }, devi
 const errs = [];
 page.on("pageerror", (e) => errs.push(e.message));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
-await page.evaluate(() => window.__presetAtelier.open("organize")); await page.waitForTimeout(500);
+await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+await page.evaluate(() => window.__mcdonalds.open("organize")); await page.waitForTimeout(500);
 await page.locator(".pa-list .pa-ghead .pa-gname").first().click(); await page.waitForTimeout(300);
 await page.evaluate(() => {
   const r = [...document.querySelectorAll(".pa-list .pa-row:not(.pa-sep)")].find((x) => x.offsetParent && !x.querySelector(".pa-chip-dim"));
@@ -17,7 +17,8 @@ await page.evaluate(() => {
 await page.waitForTimeout(400);
 const box = async (sel) => page.locator(sel).boundingBox();
 const sh = await box(".pa-sheet-edit");
-assert.ok(sh && sh.height >= 844 * 0.78, `弹窗高度约 80%：${sh?.height}`);
+// 2.14.0 编辑窗浮在中间（不贴底）；2.15.0 内容多到要滚时上沿不动、下沿延伸到页面底部（留 12px）
+assert.ok(sh && sh.height >= 844 * 0.5 && sh.y >= 40 && 844 - sh.y - sh.height <= 24, `编辑窗上沿居中、向下延伸到底：${JSON.stringify(sh)}`);
 const fits = () => page.evaluate(() => { const t = document.querySelector(".pa-sheet-edit .pa-edit-text"); return t.scrollHeight <= t.clientHeight + 2; });
 assert.ok(await fits(), "正文框不在框里单独滚动");
 await page.fill(".pa-sheet [data-f=content]", Array.from({ length: 80 }, (_, i) => `第 ${i + 1} 行`).join("\n")); await page.waitForTimeout(150);

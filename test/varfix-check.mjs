@@ -8,7 +8,7 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 }, devi
 const errs = [];
 page.on("pageerror", (e) => errs.push(e.message));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
 // 照「超级破甲」：最上面一条只写变量，「预设头部」组里的初始化条目把它清空，后面的思维链读取
 await page.evaluate(() => {
   const P = (id, name, content) => ({ identifier: id, name, content, role: "system", system_prompt: false, marker: false, injection_position: 0 });
@@ -19,13 +19,15 @@ await page.evaluate(() => {
     extensions: { baibaiToolkit: { presetPromptGroups: { version: 1, groups: [{ id: "g1", name: "预设头部", enabled: true }], prompts: { init: { groupId: "g1" }, h: { groupId: "g1" } } } } }
   });
 });
-await page.evaluate(() => window.__presetAtelier.open("vars"));
+await page.evaluate(() => window.__mcdonalds.open("vars"));
 await page.waitForTimeout(300);
 await page.click("[data-page=vars] .pa-picker-slot .pa-namebtn");
 await page.evaluate(() => [...document.querySelectorAll(".pa-npick-item")].find((x) => x.dataset.v === "变量测试").click());
 await page.waitForTimeout(400);
-const trail = await page.$eval("[data-page=vars] .pa-var-trail", (x) => x.textContent);
-assert.strictEqual(trail, "「超级破甲」赋值 → 「set-不要关」清空 → 「← 常规CoT」读取");
+// 2.12.20 圆点连线竖轨：每一步一行，冲突的两步（被清空、读取为空）实心警示圆点
+const trail = await page.$$eval("[data-page=vars] .pa-var-trail > li", (xs) => xs.map((x) => [x.textContent, x.classList.contains("is-hit")]));
+assert.deepStrictEqual(trail, [["「超级破甲」赋值", false], ["「set-不要关」被清空", true], ["「← 常规CoT」读取为空", true]]);
+assert.strictEqual(await page.locator("[data-page=vars] [data-vf=refresh]").count(), 0, "不再有「刷新顺序检查」");
 const fix = await page.$eval("[data-page=vars] .pa-var-fix", (x) => x.firstChild.textContent);
 assert.strictEqual(fix, "改法：把「超级破甲」挪到「预设头部」组后面，或在「set-不要关」里去掉对「超级破甲」的清空");
 assert.deepStrictEqual(await page.$$eval("[data-vf=fix]", (b) => b.map((x) => x.textContent)), ["挪到「预设头部」组后面", "去掉「set-不要关」里的清空"]);

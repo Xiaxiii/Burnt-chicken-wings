@@ -1,4 +1,4 @@
-// 2.9.1 手机上的几处：长条目名省略、撤销与完成在页头、多选栏含「复制」并顶替底部导航、模型行不挤、
+// 2.9.1 手机上的几处：长条目名省略、撤销与完成在页头、多选栏可「复制」并顶替底部导航、模型行不挤、
 // 余额报错不跨站点、「显示余额」开关、备注随内容增高。先构建并在仓库根目录运行 8765 静态服务。
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -13,7 +13,7 @@ try {
   await page.route('**/api/secrets/find', (r) => r.fulfill({ json: { value: 'sk-x' } }));
   await page.route('**/api/backends/chat-completions/status', (r) => r.fulfill({ json: { error: true, data: { data: [] } } }));
   await page.goto('http://127.0.0.1:8765/test/site/index.html');
-  await page.waitForFunction(() => window.__presetAtelier?.open);
+  await page.waitForFunction(() => window.__mcdonalds?.open);
   await page.evaluate(async () => {
     const m = window.__mock;
     for (const p of [m.presets[m.presets.length - 1], m.live]) p.prompts.filter((x) => x.content)[0].name = '角色的日记（小剧场）[来自某个预设 v3.2 正式版] 很长很长很长的名字';
@@ -25,10 +25,10 @@ try {
     $('#main_api').val('openai'); $('#chat_completion_source').val('custom');
     $('#custom_api_url_text').on('input', function () { m.live.custom_url = this.value; });
     m.live.custom_model = models[0];
-    window.SillyTavern.getContext().extensionSettings.presetAtelier = { sites: [
+    window.SillyTavern.getContext().extensionSettings.mcdonalds = { sites: [
       { id: 'a', name: '甲站', source: 'custom', url: 'https://a.example/v1', model: models[0], models, secretId: 'k1', note: '甲vt0.17/甲as0.15/乙vt0.2/乙ais0.16/丙ep0.18/丁0.15/戊0.2/己0.3' },
       { id: 'b', name: '乙站', source: 'custom', url: 'https://b.example/v1', model: 'plain-model', models: ['plain-model'] }], activeSiteId: 'a' };
-    window.__presetAtelier.open('organize');
+    window.__mcdonalds.open('organize');
   });
   await page.locator('.pa-gname').first().click();
   const row = page.locator('.pa-row', { hasText: '角色的日记' });
@@ -37,21 +37,25 @@ try {
   ok('长条目名末尾省略');
 
   await row.locator('.pa-check').click();
-  assert.equal(await page.locator('.pa-selbar [data-sel="copy"]').isVisible(), true);
+  // 2.14.0 多选胶囊：全选、移动、删除、更多（复制等收在「更多」里）
+  assert.equal(await page.locator('.pa-selbar [data-sel="more"]').isVisible(), true);
+  await page.waitForTimeout(250); // 2.15.0 底部导航淡出后才让位
   assert.equal(await page.locator('.pa-tabs').isVisible(), false, '多选时底部导航让位');
-  await page.locator('.pa-selbar [data-sel="on"], .pa-selbar [data-sel="off"]').click();
+  await page.locator('.pa-selbar [data-sel="more"]').click();
+  await page.locator('.pa-sheet-mask:not(.pa-out) .pa-pick-item', { hasText: '复制' }).click();
   await page.locator('.pa-top .pa-savebar [data-g="undo"]').waitFor();
   assert.equal(await page.locator('.pa-shell > .pa-savebar').count(), 0, '底部没有批次栏');
   await page.locator('.pa-selbar [data-sel="none"]').click().catch(() => {});
   assert.equal(await page.locator('.pa-tabs').isVisible(), true);
-  ok('撤销、完成在页头；多选栏含「复制」，多选时占用底部导航的位置');
+  ok('撤销、完成在页头；多选胶囊的「更多」里有「复制」，多选时占用底部导航的位置');
 
-  await page.evaluate(() => window.__presetAtelier.open('conn'));
+  await page.evaluate(() => window.__mcdonalds.open('conn'));
   await page.locator('.pa-live [data-a="livemodel"]').click();
   const item = page.locator('.pa-sheet .pa-mpick-item[data-m^="「甲站」"]');
+  await page.waitForFunction(() => !document.querySelector('.pa-sheet')?.getAnimations({ subtree: true }).some((x) => x.playState === 'running')); // 2.13.0 下拉弹出有缩放动画，量完再测
   const box = await item.evaluate((e) => { const b = e.getBoundingClientRect(), l = e.querySelector('.pa-mlabel').getBoundingClientRect(); return { top: l.top - b.top, bottom: b.bottom - l.bottom }; });
   assert.ok(box.top >= 8 && box.bottom >= 8, `模型行上下留白（${JSON.stringify(box)}）`);
-  await page.click('.pa-sheet-x');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300); // 2.12.30 起从模型框打开的是下拉，没有 ✕
   await page.waitForFunction(() => !document.querySelector('.pa-sheet'));
   ok('模型行两行内容上下各留白 8px 以上');
 
@@ -65,7 +69,7 @@ try {
   await page.locator('[data-o="balshow"]').uncheck();
   assert.equal(await page.locator('.pa-live .pa-bal').count(), 0);
   assert.match(await page.locator('.pa-plan-sites .pa-site', { hasText: '甲站' }).innerText(), /vt-model-3\.1-pro-preview/);
-  assert.equal(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.balanceShow), false);
+  assert.equal(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.balanceShow), false);
   await page.locator('.pa-plan-sites .pa-site', { hasText: '甲站' }).locator('.pa-site-name').click();
   assert.equal(await page.locator('.pa-sheet [data-f=bal]').isVisible(), false);
   const note = page.locator('.pa-sheet [data-f=note]');

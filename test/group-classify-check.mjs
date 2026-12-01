@@ -5,18 +5,18 @@ import { choose } from './choose.mjs';
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const errors = [];
 const title = '未分组识别合成测试';
-const dialog = page => page.getByRole('dialog', { name: '识别并归入分区', exact: true });
+const dialog = page => page.getByRole('dialog', { name: '识别并归入分组', exact: true });
 async function start(mobile, preset = fixture()) {
   const page = await browser.newPage({ viewport: mobile ? { width: 390, height: 844 } : { width: 1100, height: 900 }, hasTouch: mobile, isMobile: mobile });
   page.on('pageerror', e => errors.push(e.message));
   await page.goto('http://127.0.0.1:8765/test/site/index.html');
-  await page.waitForFunction(() => window.__presetAtelier?.open);
+  await page.waitForFunction(() => window.__mcdonalds?.open);
   await page.evaluate(({ title, preset }) => {
     const m = window.__mock; m.names.push(title); m.presets.push(preset);
     m.live.preset_settings_openai = title; Object.assign(m.live, structuredClone(preset));
     window.__groupingToasts = [];
     window.toastr = Object.fromEntries(['info', 'warning', 'success', 'error'].map(type => [type, message => window.__groupingToasts.push(message)]));
-    window.__presetAtelier.open('organize');
+    window.__mcdonalds.open('organize');
   }, { title, preset });
   await choose(page, '.pa-picker-slot .pa-namebtn', title);
   return page;
@@ -58,12 +58,12 @@ try {
 
     // 确定的建议与未识别条目可以在同一次操作中确认；预览包含实际归属与最终顺序。
     await smart(page, mobile);
-    await sheet.locator('[data-grouping-unassigned] > summary').click();
+    await sheet.locator('[data-grouping-unassigned] > summary').click(); await page.waitForTimeout(400); // 2.14.0 <details> 展开有动效
     await sheet.locator('[data-grouping-on="3"]').check();
     assert.equal(await sheet.locator('.pa-btn-primary').isDisabled(), true);
     await sheet.locator('[data-grouping-target="3"]').selectOption('group:base-group');
     assert.equal(await sheet.locator('[data-grouping-on="3"]').isChecked(), true);
-    await sheet.locator('[data-grouping-preview] > details > summary').click();
+    await sheet.locator('[data-grouping-preview] > details > summary').click(); await page.waitForTimeout(400); // 2.14.0 <details> 展开有动效
     assert.match(await sheet.locator('[data-grouping-preview-id="unknown"]').innerText(), /基础需求分区/);
     const preview = await sheet.locator('[data-grouping-preview-id]').evaluateAll(rows => rows.map(r => r.dataset.groupingPreviewId));
     await sheet.locator('.pa-btn-primary').click();
@@ -86,7 +86,7 @@ try {
     await smart(page, mobile);
     await page.evaluate(() => document.querySelector('.pa-row[data-id="unknown"] [data-act=toggle]').click());
     await sheet.locator('.pa-btn-primary').click();
-    await page.waitForFunction(() => window.__groupingToasts.includes('预设已变化，请重新识别分区'));
+    await page.waitForFunction(() => window.__groupingToasts.includes('预设已变化，请重新识别分组'));
     assert.equal((await saved(page)).extensions.baibaiToolkit.presetPromptGroups.prompts.panel, undefined);
     console.log(`✓ ${mobile ? '手机' : '桌面'}：截图结构识别、已有分区匹配、人工指定、完整预览、保存、撤销与过期保护`);
     await page.close();
@@ -99,7 +99,7 @@ try {
   await smart(page, true);
   assert.match(await dialog(page).innerText(), /暂未识别出明确归属/);
   assert.equal(await dialog(page).locator('.pa-btn-primary').isDisabled(), true);
-  await dialog(page).locator('[data-grouping-unassigned] > summary').click();
+  await dialog(page).locator('[data-grouping-unassigned] > summary').click(); await page.waitForTimeout(400); // 2.14.0 <details> 展开有动效
   const row = dialog(page).locator('[data-grouping-row]').filter({ hasText: '普通条目unknown' });
   await row.locator('select').selectOption('group:base-group');
   assert.equal(await row.locator('input[type=checkbox]').isChecked(), true);

@@ -24,14 +24,14 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(URL);
-  await page.waitForFunction(() => window.__presetAtelier?.open);
+  await page.waitForFunction(() => window.__mcdonalds?.open);
   await page.evaluate(({ preset, NAME }) => {
     const m = window.__mock;
     m.names.splice(0, m.names.length, NAME);
     m.presets.splice(0, m.presets.length, preset);
     m.live.preset_settings_openai = NAME;
     Object.assign(m.live, structuredClone(preset));
-    window.__presetAtelier.open('cot');
+    window.__mcdonalds.open('cot');
   }, { preset, NAME });
   await page.locator('.pa-cot [data-f=ok]').click();
   const row = page.locator('.pa-cov', { hasText: '雨天' });

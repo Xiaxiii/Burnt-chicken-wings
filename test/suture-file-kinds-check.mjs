@@ -8,13 +8,13 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMo
 const errs = [];
 page.on("pageerror", (e) => errs.push(e.message));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
 const ok = (m) => console.log("✓", m);
 await page.evaluate(() => {
   window.__toasts = [];
   window.toastr = Object.fromEntries(["success", "info", "warning", "error"].map((k) => [k, (m) => window.__toasts.push(`${k}:${m}`)]));
-  window.SillyTavern.getContext().extensionSettings.presetAtelier = {};
-  window.__presetAtelier.open("suture");
+  window.SillyTavern.getContext().extensionSettings.mcdonalds = {};
+  window.__mcdonalds.open("suture");
 });
 await page.waitForTimeout(400);
 const load = async (name, data) => {
@@ -23,12 +23,12 @@ const load = async (name, data) => {
 };
 const toasts = () => page.evaluate(() => window.__toasts.splice(0));
 
-// 0) 类型菜单里有「正则」
+// 0) 2.14.0 来源类型菜单加了「正则」（选中后直接缝合正则）
 await page.click('[data-st="srctype"]');
 await page.waitForSelector(".pa-npick-item");
-assert.deepEqual(await page.locator(".pa-npick-item").evaluateAll((x) => x.map((b) => b.dataset.v)), ["preset", "regex", "world", "file", "paste"]);
+assert.deepEqual(await page.locator(".pa-npick-item").evaluateAll((x) => x.map((b) => b.dataset.v)), ["preset", "world", "regex", "file", "paste"]);
 await page.keyboard.press("Escape"); await page.waitForTimeout(250);
-ok("来源类型菜单：预设、正则、世界书、文件、粘贴");
+ok("来源类型菜单：预设、世界书、正则、文件、粘贴");
 
 await chooseSrcType(page, "file");
 assert.match(await page.locator(".pa-src-pick .pa-file span").textContent(), /选择文件/);
@@ -61,14 +61,13 @@ await load("随便.json", { hello: "world" });
 assert.match((await toasts()).join("|"), /无法识别/);
 ok("认不出的文件给出提示");
 
-// 5) 预设来源下点类型菜单「正则」：来源类型不变
+// 5) 2.14.0 预设来源下在来源类型里选「正则」：来源类型不变（这个预设没有正则，只提示）
 await chooseSrcType(page, "preset");
-await page.click('[data-st="srctype"]');
-await page.waitForSelector(".pa-npick-item");
-await page.click('.pa-npick-item[data-v="regex"]'); await page.waitForTimeout(400);
+await chooseSrcType(page, "regex"); await page.waitForTimeout(400);
+if (await page.locator(".pa-sheet-mask:not(.pa-out)").count()) { await page.keyboard.press("Escape"); await page.waitForTimeout(300); }
 assert.match(await page.locator('[data-st="srctype"] span').textContent(), /预设/, "来源类型仍是预设");
 assert.ok(await page.locator(".pa-src-list .pa-row").count() > 0, "来源栏仍是预设条目");
-ok("类型菜单里的「正则」不改来源类型");
+ok("来源类型里的「正则」不改来源类型");
 
 assert.deepEqual(errs, []);
 await browser.close();

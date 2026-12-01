@@ -8,7 +8,7 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 }, devi
 const errs = []; page.on("pageerror", (e) => errs.push(e.message));
 await page.route("**/api/backends/chat-completions/status", (route) => route.fulfill({ json: { data: [{ id: "[0.28/次] claude-opus-4-6" }, { id: "claude-sonnet" }] } }));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
 
 // 合成的来源预设 F1：两个分组 + 散条目
 const P = (id, name, content) => ({ identifier: id, name, content, role: "system", system_prompt: false, marker: false, injection_position: 0, injection_depth: 4, injection_order: 100 });
@@ -19,7 +19,7 @@ const F1 = {
   extensions: { baibaiToolkit: { presetPromptGroups: { version: 1, groups: [{ id: "g-style", name: "F1文风", order: 0, collapsed: true, enabled: true }, { id: "g-th", name: "F1小剧场", order: 1, collapsed: true, enabled: true }], prompts: { "f1-s1": { groupId: "g-style" }, "f1-s2": { groupId: "g-style" }, "f1-s3": { groupId: "g-style" }, "f1-t1": { groupId: "g-th" } } } } },
 };
 const T = "【众生相】Claude-Lite-v1.8";
-await page.evaluate((F1) => { window.__mock.names.push("F1"); window.__mock.presets.push(F1); window.__presetAtelier.open("suture"); }, F1);
+await page.evaluate((F1) => { window.__mock.names.push("F1"); window.__mock.presets.push(F1); window.SillyTavern.getContext().extensionSettings.mcdonalds.sutureLayout = "split"; window.__mcdonalds.open("suture"); }, F1);
 await page.waitForTimeout(400);
 await choose(page, ".pa-dst-picker .pa-namebtn", T); await page.waitForTimeout(300);
 await choose(page, ".pa-src-name", "F1"); await page.waitForTimeout(300);
@@ -48,7 +48,8 @@ const where = () => page.evaluate(() => document.querySelector(".pa-where").text
 const ghead = (name, root) => page.evaluate(({ name, root }) => [...document.querySelectorAll(`${root} .pa-ghead`)].findIndex((h) => h.querySelector(".pa-gname").textContent.trim().startsWith(name)), { name, root });
 const clickHead = async (name, root = ".pa-dst-list") => { const i = await ghead(name, root); await page.locator(`${root} .pa-ghead .pa-gname`).nth(i).click(); await page.waitForTimeout(250); };
 const clickCaret = async (name, root = ".pa-dst-list") => { const i = await ghead(name, root); await page.locator(`${root} .pa-ghead`).nth(i).locator(".pa-caret").click(); await page.waitForTimeout(200); };
-const fillPrompt = async (text) => { await page.fill(".pa-sheet input.pa-input", text); await page.click(".pa-sheet .pa-btn-primary"); await page.waitForTimeout(300); };
+// 2.14.0 新建分组：在底部胶囊里填名称，再点列表选位置
+const fillName = async (sel, text) => { await page.fill(sel, text); await page.waitForTimeout(150); };
 const commit = async () => { await page.click('[data-st="go"]'); await page.waitForTimeout(600); await page.click(".pa-sheet-actions .pa-btn-primary"); await page.waitForTimeout(1500); };
 
 console.log("before:", (await layout()).join(" | "));
@@ -64,9 +65,9 @@ await page.screenshot({ path: "test/shots/p-1-after-group.png" });
 await page.click('[data-st="go"]'); await page.waitForTimeout(600);
 check((await page.evaluate(() => document.querySelector('.pa-sheet [data-g="grp"]')?.value)) === "keep", "预览默认「保留原分组」");
 check((await page.locator(".pa-sheet .pa-explain .pa-sub", { hasText: "来源「F1」怎样让条目生效" }).count()) === 1, "预览里能看来源的写法（收在「更多选项」里）");
-check(await page.evaluate(() => [...document.querySelectorAll(".pa-sheet .pa-item")].every((x) => x.querySelector(".pa-item-body").hidden)), "预览中每条默认收起");
+check(await page.evaluate(() => [...document.querySelectorAll(".pa-sheet .pa-item")].every((x) => !x.classList.contains("open") && x.querySelector(":scope > .pa-acc > .pa-acc-in").inert)), "预览中每条默认收起");
 check(await page.evaluate(() => !document.querySelectorAll('.pa-sheet [data-c="hook"]:checked').length && !document.querySelector(".pa-sheet .pa-chip-cot.pa-item-hooked")), "默认不接入思维链");
-await page.locator(".pa-sheet .pa-item-head").first().click(); await page.waitForTimeout(200);
+await page.locator(".pa-sheet .pa-item-head").first().click(); await page.waitForTimeout(350);
 check(!(await page.locator(".pa-sheet .pa-item").first().locator(".pa-item-body").isHidden()), "点摘要行展开详情");
 await page.screenshot({ path: "test/shots/p-2-review.png" });
 await page.click(".pa-sheet-actions .pa-btn-primary"); await page.waitForTimeout(1500);
@@ -84,9 +85,9 @@ check((await where()) === "位置：「写作指导」组内，「🖋️人物�
 await commit();
 check((await layout()).includes("[写作指导: 🖋️人物塑造、🎨开场白、🎬场景推进]"), "开场白进了写作指导组内");
 
-// 3) 缝合页「＋ 新建分组」：起名 → 点「思维链」组名 → 空分组在思维链后面，位置自动定在新组里
+// 3) 缝合页「＋ 新建分组」：在底部胶囊起名 → 点「思维链」组名 → 空分组在思维链后面，位置自动定在新组里
 await page.click('[data-st="newgroup"]'); await page.waitForTimeout(250);
-await fillPrompt("新组A");
+await fillName(".pa-ngbar .pa-ng-in", "新组A");
 await page.screenshot({ path: "test/shots/p-3-newgroup-pick.png" });
 await clickHead("思维链");
 await page.waitForTimeout(800);
@@ -118,7 +119,7 @@ check(L[L.findIndex((x) => x.startsWith("[思维链:")) + 1] === "[顶部: 🎭�
 // 手机上「新建分组」在「＋」菜单里
 await page.click('[data-tool="add"]'); await page.waitForTimeout(200);
 await page.click(".pa-pick-item >> text=新建分组"); await page.waitForTimeout(250);
-await fillPrompt("新组B");
+await fillName("[data-page=organize] .pa-createpill .pa-create-in", "新组B");
 await page.screenshot({ path: "test/shots/p-5-organize-newgroup.png" });
 await clickHead("正文规则", ".pa-list");
 await page.waitForTimeout(800);
@@ -138,13 +139,15 @@ check(L.includes("[新组B: 📏字数、🚫禁词]") && L.includes("[正文规
 console.log("after organize:", L.join(" | "));
 await page.screenshot({ path: "test/shots/p-6-organize.png" });
 
-// 6) 顶栏：有修改时显示「撤销」「完成」；点完成后收起；备份按钮能列出备份
-check(await page.locator('.pa-savebar [data-g="confirm"]').isVisible(), "有修改时显示「完成」");
-await page.click('.pa-savebar [data-g="confirm"]'); await page.waitForTimeout(600);
-check(!(await page.locator('.pa-savebar [data-g="confirm"]').isVisible()), "点完成后收起撤销/完成");
+// 6) 顶栏：有修改时显示「撤销」，没有「完成」；自动保存落盘；备份按钮一个窗口列出备份，每行直接下载、恢复
+check(await page.locator('.pa-savebar [data-g="undo"]').isVisible(), "有修改时显示「撤销」");
+check(await page.locator('.pa-savebar [data-g="confirm"]').count() === 0, "页头没有「完成」");
+for (let i = 0; i < 30 && (await page.locator(".pa-dirty-text").textContent()) !== "已自动保存"; i++) await page.waitForTimeout(200);
+check((await page.locator(".pa-dirty-text").textContent()) === "已自动保存", "修改自动保存");
 await page.click('.pa-top [data-g="backups"]'); await page.waitForTimeout(500);
-const nBk = await page.locator(".pa-sheet .pa-pick-item").count();
+const nBk = await page.locator(".pa-sheet .pa-bkrow").count();
 check(nBk >= 1 && nBk <= 10, `备份列表 ${nBk} 份（不超过 10）`);
+check(await page.locator('.pa-sheet .pa-bkrow [data-bkx="restore"]').count() === nBk && await page.locator('.pa-sheet .pa-bkrow [data-bkx="dl"]').count() === nBk, "每份备份一行，直接「下载」「恢复」");
 await page.click(".pa-sheet-x"); await page.waitForTimeout(300);
 
 // 7) 方案与 API：添加站点 → 获取模型列表 → 选择框里选模型 → 保存；方案记录站点
@@ -161,7 +164,7 @@ check(opts.length === 2 && opts.includes("claude-sonnet"), "获取后弹出模�
 await page.screenshot({ path: "test/shots/p-7-api.png" });
 await page.locator(".pa-mpick-item", { hasText: "claude-sonnet" }).click(); await page.waitForTimeout(300);
 await page.locator(".pa-sheet-actions .pa-btn-primary").last().click(); await page.waitForTimeout(300);
-const site = await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.sites.find((s) => s.name === "测试站"));
+const site = await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.sites.find((s) => s.name === "测试站"));
 check(site?.model === "claude-sonnet" && site.models.length === 2, "站点保存了模型和列表");
 // 切到这个站点，再存方案（API 默认不记录，选「当前连接」后记录 API 站点）
 await page.locator(".pa-site", { hasText: "测试站" }).locator('[data-a="use"]').click(); await page.waitForTimeout(2500);
@@ -171,7 +174,7 @@ await page.fill('.pa-sheet [data-f="name"]', "测试方案");
 check(/测试站/.test(await page.locator(".pa-sheet .pa-save-list").innerText()), "保存窗口列出将保存的 API");
 await page.selectOption('.pa-sheet [data-f="api"]', "__live");
 await page.click(".pa-sheet-actions .pa-btn-primary"); await page.waitForTimeout(400);
-const sc = await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.schemes.find((s) => s.name === "测试方案"));
+const sc = await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.schemes.find((s) => s.name === "测试方案"));
 check(sc?.siteId === site.id && sc.conn?.siteId === site.id && !!sc.conn.model, "方案记录了 API（站点和模型）");
 check(/用于 /.test(await page.locator(".pa-plan-sites .pa-site", { hasText: "测试站" }).locator(".pa-site-name").getAttribute("title")), "站点那一行的提示里写用于哪些预设（行内只显示余额）");
 await page.screenshot({ path: "test/shots/p-8-plan.png", fullPage: false });

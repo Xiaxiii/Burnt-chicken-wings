@@ -11,15 +11,16 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(SITE);
-  await page.waitForFunction(() => window.__presetAtelier?.open);
-  await page.evaluate(() => window.__presetAtelier.open('reply-rules'));
+  await page.waitForFunction(() => window.__mcdonalds?.open);
+  await page.evaluate(() => window.__mcdonalds.open('reply-rules'));
   const R = (r) => page.locator(`[data-page=reply] [data-r="${r}"]`);
   await R('required').waitFor();
-  const cfg = () => page.evaluate(() => Object.values(window.SillyTavern.getContext().extensionSettings.presetAtelier.replyGuard || {})[0]);
+  const cfg = () => page.evaluate(() => Object.values(window.SillyTavern.getContext().extensionSettings.mcdonalds.replyGuard || {})[0]);
 
   assert.doesNotMatch(await page.locator('[data-page=reply]').innerHTML(), /lxs/i);
   ok('说明文字不出现具体角色卡的标签名');
 
+  await page.locator('[data-page=reply] [data-r=mode][data-m=paste]').click(); // 2.12.17 范本诊断在「粘贴文字」里
   await R('diagnose').click();
   assert.match(await R('result').innerText(), /先在上面的框里粘贴/);
   await R('body').fill('content');
@@ -47,6 +48,8 @@ try {
   assert.equal(c.remindBySample, true);
   assert.equal(await R('bysample').isChecked(), true);
   assert.equal(c.skeleton.join().includes('夜风'), false, '只存标签名');
+  await R('more').click(); // 2.12.20 低频规则收在「更多规则与检测范围」里
+  await page.waitForTimeout(300);
   await R('bysample').uncheck();
   assert.equal((await cfg()).remindBySample, false);
   await R('outside').uncheck();
@@ -61,9 +64,10 @@ try {
     const p = await browser.newPage({ viewport: { width: w, height: h }, isMobile: mobile, hasTouch: mobile });
     p.on('pageerror', (e) => errors.push(e.message));
     await p.goto(SITE);
-    await p.waitForFunction(() => window.__presetAtelier?.open);
-    await p.evaluate(() => window.__presetAtelier.open('reply-rules'));
-    await p.locator('[data-page=reply] [data-r="diagnose"]').waitFor();
+    await p.waitForFunction(() => window.__mcdonalds?.open);
+    await p.evaluate(() => window.__mcdonalds.open('reply-rules'));
+    await p.locator('[data-page=reply] [data-r="mode"]').first().waitFor();
+    await p.locator('[data-page=reply] [data-r=mode][data-m=paste]').first().click().catch(() => {}); // 2.12.17 先切到「粘贴文字」
     await p.locator('[data-page=reply] [data-r="sample"]').fill(SAMPLE);
     await p.locator('[data-page=reply] [data-r="diagnose"]').click();
     const m = await p.evaluate(() => {

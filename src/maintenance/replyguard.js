@@ -1,8 +1,21 @@
 // 只检查当前回复原文；格式提醒通过酒馆的临时提示接口加入，不改聊天或预设正文。
-var REPLY_GUARD_KEY = "presetAtelier:reply-format";
+var REPLY_GUARD_KEY = "mcdonalds:reply-format";
 function replyGuardConfig(name = currentPresetName()) {
   const saved = settings().replyGuard;
   return saved && Object.hasOwn(saved, name) ? saved[name] : {};
+}
+// 酒馆「推理内容格式化」的前缀，如 <ECoT>：预设用它包思考，检查时当作思考标签
+function stReasoningTag(c = ctx()) {
+  const r = c.powerUserSettings?.reasoning;
+  const m = /^<\s*([A-Za-z_\u3400-\u9fff][A-Za-z0-9_\u3400-\u9fff-]{0,39})\s*>$/u.exec(String(r?.prefix || "").trim());
+  return m ? { tag: m[1], autoParse: !!r.auto_parse } : null;
+}
+// 2.11.9 酒馆开着自动解析、前后缀是一对标签（如 <blend>…</blend>）时返回标签名，用来查思考块前多了字、没被解析的回复
+function replyParseTag(c = ctx()) {
+  const st = stReasoningTag(c);
+  if (!st?.autoParse) return null;
+  const suffix = String(c.powerUserSettings?.reasoning?.suffix || "").trim();
+  return new RegExp(`^<\\s*/\\s*${st.tag}\\s*>$`, "u").test(suffix) ? st.tag : null;
 }
 function replyGuardAvailable(c = ctx()) {
   return typeof c.setExtensionPrompt === "function" && !!(c.eventTypes || c.event_types)?.GENERATION_AFTER_COMMANDS;
@@ -221,9 +234,10 @@ function scheduleReplyAutoFix() {
         const reasoning = latest.message.extra?.reasoning;
         const layout = replyLayoutLazy(ctx().chat, latest.index, rules);
         const knownTags = replyKnownTagsLazy(currentPresetName(), rules.requiredTags);
-        const report = checkReplyFormat(latest.message.mes, rules, { reasoning, layout, knownTags });
+        const parseTag = replyParseTag();
+        const report = checkReplyFormat(latest.message.mes, rules, { reasoning, layout, knownTags, parseTag });
         if (!report.issues.length) return null;
-        const plan = planReplyFix(latest.message.mes, rules, { reasoning, layout, knownTags, noTailClose: true, strict: true });
+        const plan = planReplyFix(latest.message.mes, rules, { reasoning, layout, knownTags, parseTag, noTailClose: true, strict: true });
         return plan ? { latest, report, plan } : null;
       });
       if (!found) return;
@@ -233,7 +247,7 @@ function scheduleReplyAutoFix() {
       const left = plan.after.issues.length;
       toast(`已自动修正这条回复：${plan.steps.join("；")}${left ? `。还有 ${left} 个问题要手动处理` : ""}。可在「检查 → 回复」里撤销`, left ? "warning" : "success");
     } catch (e) {
-      console.warn("[焦香鸡翅] 自动修正失败", e);
+      console.warn("[麦当劳] 自动修正失败", e);
     }
   }, 300);
 }
@@ -257,10 +271,10 @@ function prepareReplyGuard(type, _options, dryRun) {
     if (!latest) return;
     // 填了必需标签时要知道当前对话用到哪些：世界书没读好就先读（酒馆等生成前事件处理完才组装提示词）
     const loading = normalizeReplyRules(config).requiredTags.length ? refreshReplyWorld(c) : null;
-    if (loading) return loading.then(() => injectReplyGuard(c, config, latest), (e) => console.warn("[焦香鸡翅] 正文格式检查失败", e));
+    if (loading) return loading.then(() => injectReplyGuard(c, config, latest), (e) => console.warn("[麦当劳] 正文格式检查失败", e));
     injectReplyGuard(c, config, latest);
   } catch (e) {
-    console.warn("[焦香鸡翅] 正文格式检查失败", e);
+    console.warn("[麦当劳] 正文格式检查失败", e);
   }
 }
 function injectReplyGuard(c, config, latest) {
@@ -268,7 +282,7 @@ function injectReplyGuard(c, config, latest) {
     // 按当前 mes 重算，编辑、删除、滑动后不会沿用旧问题。extra.reasoning 只在可见回复没有正文标签时本地查标签位置。
     const { rules } = replyRulesInUse(config);
     // 已自动修正过的回复，按修正前的问题提醒
-    const report = replyAutoFixFor(latest.index)?.report || checkReplyFormat(latest.message.mes, rules, { reasoning: latest.message.extra?.reasoning, layout: replyLayoutLazy(c.chat, latest.index, rules), knownTags: replyKnownTagsLazy(currentPresetName(), rules.requiredTags) });
+    const report = replyAutoFixFor(latest.index)?.report || checkReplyFormat(latest.message.mes, rules, { reasoning: latest.message.extra?.reasoning, layout: replyLayoutLazy(c.chat, latest.index, rules), knownTags: replyKnownTagsLazy(currentPresetName(), rules.requiredTags), parseTag: replyParseTag(c) });
     const reminder = buildReplyReminder(report, rules);
     if (reminder) {
       c.setExtensionPrompt(REPLY_GUARD_KEY, reminder, 1, 0, false, 0);
@@ -276,7 +290,7 @@ function injectReplyGuard(c, config, latest) {
       replyLastReminder = { at: Date.now(), preset: currentPresetName(), index: latest.index, reasons: report.issues.map((i) => i.text), text: reminder };
     }
   } catch (e) {
-    console.warn("[焦香鸡翅] 正文格式检查失败", e);
+    console.warn("[麦当劳] 正文格式检查失败", e);
   }
 }
 function bindReplyGuard(on, events) {

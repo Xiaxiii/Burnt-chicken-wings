@@ -626,6 +626,130 @@ test("诊断报告：去掉查询参数，角色、头像、聊天文件名换�
   assert.equal(rep.timing.chatInteractive, null);
   assert.ok(rep.gaps.some((x) => x.includes("聊天可操作")));
 });
+
+// ---- 2.11.19：用变量接入（思维链只靠文字提及、预设不用变量时，也能让条目逐条进思维链）
+const plainCotPreset = () => mk([
+  ["main", "主提示", "你是一位小说作者，按设定续写。"],
+  ["hunger", "饥饿", "<writing_style>\n饥饿感贯穿全文：角色对食物、体温、触碰的渴望写进动作和感官细节。\n</writing_style>"],
+  ["cot", "爱欲与食欲cot", "<thinking>\nstep0: where are we? identify current writing_style and erotic stage (pre-contact / early contact / foreplay / active)\n- 情节推进\n- 人物反应\n</thinking>"],
+]);
+test("用变量接入：文字提及的条目默认仍算已提及，不改原有接入", () => {
+  const d = plainCotPreset();
+  assert.equal(A.analyze(d).coverage.get("hunger").level, "mention");
+  const h = A.planHook(d, { after: "hunger" }, null, { content: d.prompt("hunger").content, name: "饥饿", selfId: "hunger" });
+  assert.equal(h.status, "mention");
+});
+test("用变量接入：不读变量的思维链，在提到 writing_style 的那一行后读取，问句点名条目自己，新建初始化条目", () => {
+  const d = plainCotPreset();
+  const item = { content: d.prompt("hunger").content, name: "饥饿", selfId: "hunger" };
+  const h = A.planHook(d, { after: "hunger" }, null, item, { viaVar: true, cotId: "cot" });
+  assert.equal(h.status, "hook"); assert.equal(h.mode, "own");
+  assert.equal(h.cotId, "cot"); assert.equal(h.varName, "饥饿"); assert.equal(h.line, 2);
+  assert.equal(h.question, "「饥饿」：本段如何落实？具体体现在哪里？");
+  assert.equal(h.createInit, true); assert.deepEqual(h.warns, []);
+  d.prompt("hunger").content = A.contentWithHook(d.prompt("hunger").content, h);
+  const r = A.applyHook(d, h);
+  assert.ok(r.initCreated && r.inited);
+  assert.ok(d.prompt("hunger").content.endsWith("\n{{setvar::饥饿::「饥饿」：本段如何落实？具体体现在哪里？}}"));
+  const lines = d.prompt("cot").content.split("\n");
+  assert.ok(/writing_style/.test(lines[1])); assert.equal(lines[2], "{{getvar::饥饿}}");
+  const initId = d.order[0].identifier;
+  assert.equal(d.prompt(initId).name, "变量初始化"); assert.equal(d.prompt(initId).content, "{{setvar::饥饿::}}");
+  assert.equal(A.findInitEntry(d), initId);
+  assert.equal(A.analyze(d).coverage.get("hunger").level, "var");
+});
+test("用变量接入：第二条沿用新建的初始化条目，变量名不撞，问句照已接入邻居的写法", () => {
+  const d = plainCotPreset();
+  const go = (id, opts) => {
+    const h = A.planHook(d, { after: id }, null, { content: d.prompt(id).content, name: d.prompt(id).name, selfId: id }, { viaVar: true, cotId: "cot", ...opts });
+    d.prompt(id).content = A.contentWithHook(d.prompt(id).content, h);
+    A.applyHook(d, h);
+    return h;
+  };
+  go("hunger");
+  d.insertPrompts([{ prompt: { identifier: "light", name: "饥饿", content: "<writing_style>\n清淡：少形容词，靠对白推进，情绪留白给读者自己体会。\n</writing_style>" }, enabled: true }], { after: "hunger" }, null);
+  const lineOf = (re) => d.prompt("cot").content.split("\n").findIndex((l) => re.test(l));
+  const h2 = go("light", { line: lineOf(/情节推进/) + 1 });
+  assert.equal(h2.varName, "饥饿2");
+  assert.equal(h2.question, "「饥饿」：本段如何落实？具体体现在哪里？", "照已接入邻居的问句写法");
+  assert.equal(d.preset.prompts.filter((p) => p.name === "变量初始化").length, 1);
+  assert.equal(d.prompt(A.findInitEntry(d)).content, "{{setvar::饥饿::}}\n{{setvar::饥饿2::}}");
+  assert.equal(d.prompt("cot").content.split("\n")[lineOf(/情节推进/) + 1], "{{getvar::饥饿2}}");
+});
+test("用变量接入：指定放在列表行之后，问句跟着用「- 」", () => {
+  const d = plainCotPreset();
+  const at = d.prompt("cot").content.split("\n").findIndex((l) => /情节推进/.test(l)) + 1;
+  const h = A.planHook(d, { after: "hunger" }, null, { content: d.prompt("hunger").content, name: "饥饿", selfId: "hunger" }, { viaVar: true, cotId: "cot", line: at });
+  assert.equal(h.line, at); assert.equal(h.question, "- 「饥饿」：本段如何落实？具体体现在哪里？");
+});
+test("用变量接入：条目排在思维链后面时提醒", () => {
+  const d = plainCotPreset();
+  d.move(["hunger"], { after: "cot" }, null);
+  const h = A.planHook(d, { after: "hunger" }, null, { content: d.prompt("hunger").content, name: "饥饿", selfId: "hunger" }, { viaVar: true, cotId: "cot" });
+  assert.ok((h.warns || []).some((w) => /之后/.test(w)));
+});
+test("用变量接入：思维链已用问句变量读邻居时，沿用邻居的读取位置和已有初始化条目", () => {
+  const d = mkQ();
+  d.insertPrompts([{ prompt: { identifier: "e4", name: "风格·丁", content: "丁风格。写作时注意节奏和细节，人物的言行要符合设定，场景描写要具体可感。" }, enabled: true }], { after: "e3" }, "g1");
+  const h = A.planHook(d, { after: "e4" }, "g1", { content: d.prompt("e4").content, name: "风格·丁", selfId: "e4" }, { viaVar: true, cotId: "cot" });
+  assert.equal(h.mode, "own"); assert.equal(h.anchorVar, "问丙"); assert.equal(h.createInit, false);
+  d.prompt("e4").content = A.contentWithHook(d.prompt("e4").content, h);
+  A.applyHook(d, h);
+  assert.ok(d.prompt("cot").content.includes(`{{getvar::问丙}}\n{{getvar::${h.varName}}}`));
+  assert.ok(d.prompt("init").content.includes(`{{setvar::${h.varName}::}}`));
+});
+test("初始化条目：名字带「初始化」、只清一个变量的也认；不带名字的仍要两个以上", () => {
+  assert.equal(A.findInitEntry(mk([["a", "变量初始化", "{{setvar::x::}}"], ["b", "正文", "内容"]])), "a");
+  assert.equal(A.findInitEntry(mk([["a", "清空", "{{setvar::x::}}"], ["b", "正文", "内容"]])), null);
+  assert.equal(A.findInitEntry(mk([["a", "变量初始化", "{{setvar::x::有值}}"]])), null);
+});
+
+// ---- 2.11.20：批量用变量接入（多选一的文风，开着的、关着的一次接好，换文风时思维链跟着换）
+const styleBatchPreset = () => {
+  const ws = (t) => `<writing_style>\n${t}\n</writing_style>`;
+  const d = mk([
+    ["main", "主提示", "你是一位小说作者，按设定续写。"],
+    ["hunger", "饥饿", ws("饥饿感贯穿全文：角色对食物、体温、触碰的渴望写进动作和感官细节。")],
+    ["light", "清淡", ws("清淡：少形容词，靠对白推进，情绪留白给读者自己体会。")],
+    ["rich", "华丽", ws("华丽：长句铺陈，意象密集，颜色和气味都写满。")],
+    ["rain", "雨天", "雨天时角色变得沉默，反复擦拭随身物品，说话前先停顿，回答只说半句。"],
+    ["cot", "爱欲与食欲cot", "<thinking>\nstep0: where are we? identify current writing_style and erotic stage (pre-contact / early contact / foreplay / active)\n- 情节推进\n- 人物反应\n</thinking>"],
+  ]);
+  d.setEnabled(["light", "rich"], false);
+  return d;
+};
+test("批量用变量接入：候选含关着的条目，不含思维链和过短的条目", () => {
+  const d = styleBatchPreset();
+  const c = A.varHookCandidates(d);
+  assert.deepEqual(c.map((x) => x.id), ["hunger", "light", "rich", "rain"]);
+  assert.deepEqual(c.map((x) => x.level), ["mention", null, null, "none"]);
+  assert.deepEqual(c.map((x) => x.active), [true, false, false, true]);
+});
+test("批量用变量接入：按预设顺序排成一段，变量名各不相同，初始化条目只建一条", () => {
+  const d = styleBatchPreset();
+  const b = A.planVarHookBatch(d, ["rich", "hunger", "light"], { cotId: "cot" });
+  assert.deepEqual(b.done.map((x) => x.id), ["hunger", "light", "rich"]);
+  assert.deepEqual(b.done.map((x) => x.plan.varName), ["饥饿", "清淡", "华丽"]);
+  assert.deepEqual(b.done.map((x) => x.plan.question), ["「饥饿」", "「清淡」", "「华丽」"].map((r) => `${r}：本段如何落实？具体体现在哪里？`));
+  assert.equal(b.line, 2); assert.deepEqual(b.skipped, []);
+  const r = A.applyVarHookBatch(d, b);
+  assert.equal(r.count, 3); assert.ok(r.initCreated);
+  assert.deepEqual(d.prompt("cot").content.split("\n").slice(2, 5), ["{{getvar::饥饿}}", "{{getvar::清淡}}", "{{getvar::华丽}}"]);
+  assert.equal(d.preset.prompts.filter((p) => p.name === "变量初始化").length, 1);
+  assert.equal(d.prompt(A.findInitEntry(d)).content, "{{setvar::饥饿::}}\n{{setvar::清淡::}}\n{{setvar::华丽::}}");
+  assert.ok(d.prompt("light").content.endsWith("\n{{setvar::清淡::「清淡」：本段如何落实？具体体现在哪里？}}"));
+  assert.equal(A.analyze(d).coverage.get("hunger").level, "var");
+  assert.deepEqual(A.varHookCandidates(d).map((x) => x.id), ["rain"], "接好的（含关着的）不再列出");
+});
+test("批量用变量接入：同名条目自动编号，可指定行", () => {
+  const d = styleBatchPreset();
+  d.prompt("light").name = "饥饿";
+  const b = A.planVarHookBatch(d, ["hunger", "light"], { cotId: "cot", line: 4 });
+  assert.deepEqual(b.done.map((x) => x.plan.varName), ["饥饿", "饥饿2"]);
+  assert.ok(b.done.every((x) => x.plan.question.startsWith("- ")));
+  A.applyVarHookBatch(d, b);
+  assert.deepEqual(d.prompt("cot").content.split("\n").slice(3, 7), ["- 人物反应", "{{getvar::饥饿}}", "{{getvar::饥饿2}}", "</thinking>"]);
+});
 console.log(`\n${n} 项通过${skipped ? `，${skipped} 项跳过` : ""}`);
 require("./reply-core.cjs");
 require("./reply-runtime.cjs");

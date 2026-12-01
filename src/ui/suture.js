@@ -7,42 +7,63 @@ function repaint(node, html) {
     repainting = false;
   }
 }
+// 2.12.17 缝后开关：三段「全关 | 按来源 | 全开」，现在是哪一种就亮哪一段；逐条改过、哪段都不是时都不亮（滑块淡出）
+// 2.12.20 一行：左「缝后开启 n/N」，右滑动三段
 function sutureEnableTools() {
-  return `<div class="pa-field-row pa-enablebar" data-enable-tools role="group" aria-label="本次缝合的开启状态">
-    <span data-enable-count aria-live="polite"></span>
-    <label class="pa-switch" title="向右全部开启，向左全部关闭；仍可逐条调整"><input type="checkbox" data-enable-toggle aria-label="本次缝后全部开启"><i></i></label>
-    <button type="button" class="pa-link" data-enable-source title="每条恢复成来源里的开关状态">按来源</button></div>`;
+  return `<div class="pa-tc-row pa-enablebar" data-enable-tools role="group" aria-label="本次缝合的开启状态">
+    <span class="pa-tc-k" data-enable-count aria-live="polite"></span>
+    <div class="pa-seg pa-seg-s" role="group" aria-label="缝后开关"><button type="button" data-enable="off" aria-pressed="false">全关</button><button type="button" data-enable="source" aria-pressed="false" title="每条恢复成来源里的开关状态">按来源</button><button type="button" data-enable="on" aria-pressed="false">全开</button></div></div>`;
 }
 function bindSutureEnableTools(body, items) {
   const tools = body.querySelector("[data-enable-tools]");
-  const toggle = tools.querySelector("[data-enable-toggle]");
   const refresh = () => {
     const count = items.filter((it) => it.enabled).length;
-    tools.querySelector("[data-enable-count]").textContent = `${count && count < items.length ? "部分开启" : "缝后开启"}：${count} / ${items.length}`;
-    toggle.checked = count === items.length;
-    toggle.indeterminate = count > 0 && count < items.length;
+    const now = count === items.length ? "on" : count === 0 ? "off" : items.every((it) => it.enabled === (it.srcEnabled !== false)) ? "source" : "";
+    const edited = !now || now !== "source" && items.some((it) => it.enabled !== (it.srcEnabled !== false)) && count > 0 && count < items.length;
+    body.querySelectorAll(".pa-items .pa-item").forEach((art) => { const inp = art.querySelector("[data-c=on]"); if (inp) art.classList.toggle("pa-item-off", !inp.checked); });
+    tools.querySelector("[data-enable-count]").textContent = `缝后开启 ${count}/${items.length}${edited ? " · 已单改" : ""}`;
+    tools.querySelectorAll("[data-enable]").forEach((b) => { const on = b.dataset.enable === now; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+    const seg = tools.querySelector(".pa-seg");
+    now ? seg.removeAttribute("data-none") : seg.setAttribute("data-none", "1");
+    body.dispatchEvent(new CustomEvent("pa-enable-change"));
   };
-  toggle.addEventListener("change", () => {
-    const on = toggle.checked;
-    for (const it of items) it.enabled = on;
+  tools.addEventListener("click", (e) => {
+    const k = e.target.closest("[data-enable]")?.dataset.enable;
+    if (!k) return;
+    for (const it of items) it.enabled = k === "on" ? true : k === "off" ? false : it.srcEnabled !== false;
     // 仅更新预览选择，不重算写法/思维链，也不改目标预设；确认缝合后才写入。
-    body.querySelectorAll(".pa-items [data-c=on]").forEach((input) => { input.checked = on; });
-    refresh();
-  });
-  body.addEventListener("change", (e) => {
-    if (e.target.matches(".pa-items [data-c=on]")) refresh();
-  });
-  const source = tools.querySelector("[data-enable-source]");
-  source.addEventListener("click", () => {
-    for (const it of items) it.enabled = it.srcEnabled !== false;
     body.querySelectorAll(".pa-items [data-c=on]").forEach((input) => {
       const it = items[Number(input.closest(".pa-item")?.dataset.i)];
       if (it) input.checked = it.enabled;
     });
     refresh();
   });
+  body.addEventListener("change", (e) => {
+    if (e.target.matches(".pa-items [data-c=on]")) refresh();
+  });
   refresh();
 }
+// 2.12.20 条目头：左边旋转箭头 + 名称 + 一行安静状态，右边缝后开关；点头部在下面呼吸展开详情
+// 2.12.22 展开按钮和开关并排放在头部里，不再把开关套进可点的头部（读屏、键盘各自能找到）
+function sutureItemHead(i, open, name, sub, warnN, enabled) {
+  return `<header class="pa-item-head"><button type="button" class="pa-item-tog" data-c="toggle" aria-expanded="${!!open}" aria-controls="pa-item-acc-${i}">${CARET_SVG}<span class="pa-item-t"><span class="pa-item-name">${esc(name)}</span><span class="pa-item-meta"><small class="pa-item-sub">${sub}</small>${warnN ? `<span class="pa-chip pa-chip-warn">提醒 ${warnN}</span>` : ""}</span></span></button><label class="pa-switch pa-item-on" title="缝后开启。不想缝这一条，请回到来源里取消选择"><input type="checkbox" data-c="on" aria-label="缝后开启「${esc(name)}」" ${enabled ? "checked" : ""}><i></i></label></header>`;
+}
+function bindItemAcc(box, items, onOpen) {
+  box.addEventListener("click", (e) => {
+    if (e.target.closest("input, .pa-item-on")) return;
+    const head = e.target.closest(".pa-item-head");
+    const tog = head?.querySelector(":scope > .pa-item-tog");
+    if (!tog) return;
+    const art = head.closest(".pa-item");
+    const it = items[Number(art.dataset.i)];
+    it.open = !it.open;
+    art.classList.toggle("open", it.open);
+    accSet(art.querySelector(":scope > .pa-acc"), it.open, tog);
+    onOpen?.(art, it);
+  });
+}
+var sutureQueryMem = {};
+var sutureDefaultLayout = () => window.matchMedia?.("(max-width: 759px)").matches ? "switch" : "split";
 function mountSuture(page, app) {
   const st = {
     srcType: "preset",
@@ -68,7 +89,11 @@ function mountSuture(page, app) {
     wbMarker: null
   };
   // 2.8.0 两种布局：split 分栏（从、到同屏）；switch 切换（一次只显示一栏，顶部切换）
-  const layout = () => settings().sutureLayout === "switch" ? "switch" : "split";
+  // 2.12.16 没手动选过时按屏宽：窄屏（< 760px）切换、宽屏分栏
+  const layout = () => {
+    const v = settings().sutureLayout;
+    return v === "switch" || v === "split" ? v : sutureDefaultLayout();
+  };
   let side = "src";
   page.innerHTML = `
     <div class="pa-swbar" role="tablist" aria-label="来源与目标"><button type="button" role="tab" data-sw="src">从<small class="pa-sw-n"></small></button><button type="button" role="tab" data-sw="dst">到<small class="pa-sw-pos"></small></button></div>
@@ -78,9 +103,10 @@ function mountSuture(page, app) {
                 <button class="pa-typebtn" data-st="srctype" type="button" aria-label="来源类型"><span>预设</span><i aria-hidden="true">▾</i></button>
                 <div class="pa-src-pick"></div>
                 <button class="pa-icon-btn pa-qbtn" data-st="srcsearch" aria-label="搜索来源条目" title="搜索条目">${ICON.search}</button>
-                <button class="pa-icon-btn pa-src-menu" data-st="srcmenu" aria-label="更多操作" title="更多操作">⋯</button>
+                <button class="pa-icon-btn pa-src-menu" data-st="srcmenu" aria-label="更多操作" title="更多操作">${ICON.more}</button>
             </div>
-            <div class="pa-findrow pa-qrow" data-qside="src" style="${BOX_STYLE.replace("padding:0!important;", "")}" hidden><input class="pa-input pa-find" style="${FIELD_STYLE}" type="search" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="搜名称、分组名、标签或正文" aria-label="搜索来源条目"><button type="button" class="pa-icon-btn pa-qx" data-qx="src" aria-label="关闭搜索"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+            <div class="pa-findrow pa-qrow pa-morph-q" data-qside="src" hidden><div class="pa-morph-box"><svg class="pa-morph-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="pa-input pa-find pa-morph-in" type="search" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="搜索来源条目" aria-label="搜索来源条目"><button type="button" class="pa-morph-clr" data-qclr="src" aria-label="清空搜索" hidden>×</button></div><button type="button" class="pa-btn pa-btn-s pa-qx pa-morph-cancel" data-qx="src">取消</button></div>
+            <div class="pa-src-stat" data-st="srcstat" hidden><span class="pa-src-cnt" data-src-cnt></span><button type="button" class="pa-src-tkbtn" data-st="srctk" aria-pressed="false" hidden><i class="pa-tkdot" aria-hidden="true"></i><span data-src-tk></span></button></div>
             <div class="pa-scroll pa-src-list"></div>
         </div>
         <div class="pa-splitter" role="separator" tabindex="0" aria-label="拖动调整两栏大小" title="拖动调整大小"><span></span></div>
@@ -90,31 +116,43 @@ function mountSuture(page, app) {
                 <div class="pa-dst-picker"></div>
                 <div class="pa-dst-wbslot" hidden></div>
                 <button class="pa-icon-btn pa-qbtn" data-st="dstsearch" aria-label="搜索目标条目" title="搜索条目">${ICON.search}</button>
+                <button class="pa-icon-btn" data-st="newgroup" aria-label="新建分组" title="新建分组">${ICON.plus}</button>
             </div>
-            <div class="pa-findrow pa-qrow" data-qside="dst" style="${BOX_STYLE.replace("padding:0!important;", "")}" hidden><input class="pa-input pa-find" style="${FIELD_STYLE}" type="search" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="搜名称、分组名、标签或正文" aria-label="搜索目标条目"><button type="button" class="pa-icon-btn pa-qx" data-qx="dst" aria-label="关闭搜索"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+            <div class="pa-findrow pa-qrow pa-morph-q" data-qside="dst" hidden><div class="pa-morph-box"><svg class="pa-morph-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="pa-input pa-find pa-morph-in" type="search" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="搜索目标条目" aria-label="搜索目标条目"><button type="button" class="pa-morph-clr" data-qclr="dst" aria-label="清空搜索" hidden>×</button></div><button type="button" class="pa-btn pa-btn-s pa-qx pa-morph-cancel" data-qx="dst">取消</button></div>
             <div class="pa-scroll pa-dst-list"></div>
         </div>
     </div>
     <div class="pa-stitchbar pa-sbar">
-        <div class="pa-stitch-info"><button class="pa-link pa-picked-n" data-st="picked" title="查看已选的条目">未选条目</button><div class="pa-where-row"><span class="pa-where">未选位置</span><button class="pa-aiplace" data-st="aiplace" type="button" hidden title="让 AI 看目标预设的目录，推荐放在哪">${ICON.spark}AI 推荐</button><button class="pa-aiplace" data-st="aiqueue" type="button" hidden></button></div></div>
-        <button class="pa-btn" data-st="wbundo" hidden>撤销</button>
+        <div class="pa-stitch-info"><button class="pa-link pa-picked-n" data-st="picked" title="查看已选的条目">未选条目</button><div class="pa-where-row"><span class="pa-where">未选位置</span><button class="pa-aiplace" data-st="aiplace" type="button" hidden title="让 AI 看目标预设的目录，推荐放在哪">${ICON.spark}AI 推荐</button><button class="pa-aiplace" data-st="aiqueue" type="button" aria-label="继续下一组 AI 推荐" hidden></button></div></div>
+        <button class="pa-btn pa-hdel" data-st="wbundo" data-hdel="soft" hidden>撤销</button>
         <button class="pa-btn" data-st="clear" title="清空已选的条目和缝合位置">清空</button>
         <button class="pa-btn pa-btn-primary" data-st="go" disabled>预览</button>
     </div>
-    <div class="pa-stitchbar pa-ngbar" hidden>
-        <div class="pa-stitch-info"><b class="pa-ng-n"></b><span>点组名或条目，放在它后面</span></div>
-        <button class="pa-btn" data-st="ngcancel">取消</button>
+    <div class="pa-ngbar pa-createpill pa-delpill" hidden>
+        <span class="pa-delpill-ico pa-create-ico" aria-hidden="true">${ICON.plus}</span>
+        <input type="text" class="pa-input pa-create-in pa-ng-in" data-st="nginput" placeholder="分组名称 · 点列表选位置" maxlength="40" autocomplete="off">
+        <button type="button" class="pa-btn pa-btn-s pa-sq" data-st="ngcancel" aria-label="取消新建">✕</button>
     </div>`;
   const srcPick = page.querySelector(".pa-src-pick");
+  const srcStat = page.querySelector('[data-st="srcstat"]');
+  const srcCnt = page.querySelector("[data-src-cnt]");
+  const srcTkBtn = page.querySelector('[data-st="srctk"]');
+  const srcTkText = page.querySelector("[data-src-tk]");
   const srcList = page.querySelector(".pa-src-list");
   const dstList = page.querySelector(".pa-dst-list");
   const bar = page.querySelector(".pa-sbar");
   const swbar = page.querySelector(".pa-swbar");
+  srcTkBtn?.addEventListener("click", () => {
+    settings().tkEach = !tkEach();
+    saveSettings();
+    renderSrc();
+  });
   function paintLayout() {
     const sw = layout() === "switch";
     sutureEl.classList.toggle("pa-sw", sw);
     sutureEl.dataset.sw = side;
     swbar.hidden = !sw;
+    swbar.dataset.side = side;
     swbar.querySelectorAll("[data-sw]").forEach((b) => {
       const on = b.dataset.sw === side;
       b.classList.toggle("on", on);
@@ -122,8 +160,15 @@ function mountSuture(page, app) {
     });
   }
   function setSide(v) {
+    const was = side;
     side = v;
     paintLayout();
+    // 2.12.27 从 ⇄ 到：新的一栏从点的那一侧滑入
+    if (was !== v && layout() === "switch") {
+      const pane = (v === "src" ? srcList : dstList).closest(".pa-src, .pa-dst") || (v === "src" ? srcList : dstList);
+      pane.style.setProperty("--pa-sec-dx", v === "dst" ? "14px" : "-14px");
+      replay(pane, "pa-swenter", 320);
+    }
   }
   swbar.addEventListener("click", (e) => {
     const b = e.target.closest("[data-sw]");
@@ -177,10 +222,11 @@ function mountSuture(page, app) {
     settings().sutureSplit = applySplit((settings().sutureSplit ?? 45) + k);
     saveSettings();
   });
-  // 来源类型：预设 / 世界书 / 文件 / 粘贴。2.6.1 菜单里多一项「正则」：打开缝合正则窗口，来源类型不变
-  const SRC_TYPES = [["preset", "预设"], ["regex", "正则"], ["world", "世界书"], ["file", "文件"], ["paste", "粘贴"]];
-  // 正则文件读入后，来源栏显示正则条数和打开按钮
-  const regexSource = () => st.srcType === "file" && st.fileKind === "regex";
+  // 来源类型：预设 / 世界书 / 文件 / 粘贴
+  // 2.12.17「正则」不再混在来源类型里，放到来源旁「⋯」的工具菜单
+  const SRC_TYPES = [["preset", "预设"], ["world", "世界书"], ["regex", "正则"], ["file", "文件"], ["paste", "粘贴"]];
+  // 正则来源（选中「正则」或读入正则文件）：来源栏显示正则列表，目标锁定为预设正则
+  const regexSource = () => st.srcType === "regex" || (st.srcType === "file" && st.fileKind === "regex");
   function paintSrcHead() {
     page.querySelector('[data-st="srctype"] span').textContent = SRC_TYPES.find(([k]) => k === st.srcType)[1];
   }
@@ -204,7 +250,7 @@ function mountSuture(page, app) {
       if (!st.srcWorld || !names.includes(st.srcWorld)) st.srcWorld = names[0] || null;
       srcPick.innerHTML = names.length ? nameBtnHtml(st.srcWorld, "pa-src-name") : '<span class="pa-hint">没有世界书</span>';
     } else if (st.srcType === "file") {
-      srcPick.innerHTML = `<label class="pa-namebtn pa-file" title="${esc(fileName() || "")}"><span>${esc(fileName() || "选择文件…")}</span><i aria-hidden="true">${ICON.folder}</i><input type="file" accept=".json,application/json,text/plain" hidden></label>`;
+      srcPick.innerHTML = `<label class="pa-namebtn pa-file" title="${esc(fileName() || "")}"><span>${esc(fileName() || "选择文件")}</span><i aria-hidden="true">${ICON.folder}</i><input type="file" accept=".json,application/json,text/plain" hidden></label>`;
     } else {
       srcPick.innerHTML = '<span class="pa-hint pa-src-paste">粘贴一段文字</span>';
     }
@@ -262,7 +308,7 @@ function mountSuture(page, app) {
   const fileName = () => st.fileKind === "world" ? st.fileWorld?.name : st.fileDraft?.name;
   function regexSourceDraft() {
     if (st.srcType === "file") return st.fileKind === "world" ? null : st.fileDraft;
-    return st.srcType === "preset" && st.srcPreset ? getDraft(st.srcPreset) : null;
+    return (st.srcType === "preset" || st.srcType === "regex") && st.srcPreset ? getDraft(st.srcPreset) : null;
   }
   // 正则来源：列出条数，按钮打开缝合正则窗口
   function renderRegexSrc() {
@@ -283,7 +329,7 @@ function mountSuture(page, app) {
     try { to = st.dstType === "preset" ? target().name : ""; } catch {}
     srcList.innerHTML = `<div class="pa-card pa-rx-src"><b>「${esc(d.name)}」中有 ${n} 条正则</b>
       <p class="pa-hint">${n ? to ? `缝入目标预设「${esc(to)}」，可逐条选择。` : "正则只能缝入预设，请将目标切换为「预设」。" : "文件中没有正则。"}</p>
-      ${n && to ? '<div class="pa-card-act"><button class="pa-btn" data-st="regex" type="button">选择正则…</button></div>' : ""}</div>`;
+      ${n && to ? '<div class="pa-card-act"><button class="pa-btn" data-st="regex" type="button">选择正则</button></div>' : ""}</div>`;
   }
   // 2.6.4 分组折叠按「分组名 + 同名第几个」记，不按分组编号：预设重新读取时，没有编号的分组（entryGrouping）每次分到新编号，
   // 按编号记就对不上，所有组都显示成展开，收起后再进来又展开。记的是展开的组，对不上的一律收起
@@ -324,15 +370,101 @@ function mountSuture(page, app) {
     for (const x of keys.slice(0, Math.max(0, keys.length - 40))) delete store[x];
     saveSettings();
   }
+  // 2.15.7 来源栏条目数与 token 统计（预设 / 文件预设 / 世界书）
+  function paintSrcTkBtn(sum, title) {
+    if (!srcTkBtn || !srcTkText) return;
+    if (sum === null || !tkS.fn) {
+      srcTkBtn.hidden = true;
+      return;
+    }
+    srcTkBtn.hidden = false;
+    const busy = sum === void 0, stalled = busy && tkStalled();
+    const label = !busy ? `共 ${tkFmt(sum)} tk` : stalled ? "tk 数不出来" : "统计 tk 中";
+    let tip = title;
+    if (stalled) tip = "酒馆的分词器 10 秒没有回应，可换个模型或刷新页面后再看";
+    else if (busy) tip = tkPending() ? `正在数 token，还剩 ${tkPending()} 条` : "正在读取，稍后显示 token 数";
+    if (busy && !stalled) {
+      clearTimeout(tkS.watchT);
+      tkS.watchT = setTimeout(tkNotify, TK_STALL_MS + 200);
+    }
+    const on = tkEach();
+    if (srcTkText.textContent !== label) srcTkText.textContent = label;
+    srcTkBtn.setAttribute("aria-pressed", String(on));
+    srcTkBtn.setAttribute("aria-busy", String(busy));
+    srcTkBtn.classList.toggle("pa-tk-busy", busy && !stalled);
+    srcTkBtn.setAttribute("aria-label", `${label}，每条显示 token 数`);
+    srcTkBtn.title = `${tip}。点按${on ? "收起" : "显示"}每条的 token 数`;
+  }
+  function paintSrcTk() {
+    if (!srcStat) return;
+    const kind = srcList.dataset.kind;
+    if (kind === "draft" && srcList._draft) {
+      const d = srcList._draft;
+      const nonMarkers = d.order.filter((o) => !d.isMarker(o.identifier));
+      const enabledN = nonMarkers.filter((o) => d.isActive(o.identifier)).length;
+      srcStat.hidden = false;
+      srcCnt.textContent = `共 ${nonMarkers.length} 条 · 已开 ${enabledN} 条`;
+      if (tkSync()) {
+        paintSrcTkBtn(tkPresetTotal(d), "来源中生效条目的 token 合计，不含系统位置");
+        if (srcList.classList.contains("pa-tk-on")) {
+          d.withReadIndex(() => {
+            const en = new Map(d.order.map((x) => [x.identifier, x.enabled !== false]));
+            srcList.querySelectorAll(".pa-row[data-id] > .pa-tk").forEach((x) => {
+              const id = x.parentElement.dataset.id;
+              if (d.isMarker(id) || !String(d.prompt(id)?.content || "").trim()) return;
+              const t = tkFmt(tkOfEntry(d, id));
+              if (x.textContent !== t) x.textContent = t;
+            });
+            const heads = srcList.querySelectorAll(".pa-ghead > .pa-gtk");
+            const blocks = heads.length ? new Map(d.blocks().filter((k) => k.groupId).map((k) => [`${k.groupId}\u0001${k.ids.at(-1) || ""}`, k])) : null;
+            heads.forEach((x) => {
+              const head = x.parentElement, b = blocks.get(`${head.dataset.gid}\u0001${head.dataset.last}`);
+              if (!b) return;
+              const t = tkFmt(tkSumOf(d, b.ids, (i) => en.get(i)));
+              if (x.textContent !== t) x.textContent = t;
+            });
+          });
+        }
+      } else {
+        paintSrcTkBtn(null, "");
+      }
+      return;
+    }
+    if (kind === "world" && Array.isArray(srcList._items)) {
+      const items = srcList._items;
+      const enabledItems = items.filter((it) => it.enabled);
+      srcStat.hidden = false;
+      srcCnt.textContent = `共 ${items.length} 条 · 已开 ${enabledItems.length} 条`;
+      if (tkSync()) {
+        paintSrcTkBtn(tkSumTexts(enabledItems.map((it) => it.content)), "已开启条目的 token 合计");
+        if (srcList.classList.contains("pa-tk-on")) {
+          const byId = new Map(items.map((it) => [it.id, it]));
+          srcList.querySelectorAll(".pa-row[data-wid] > .pa-tk").forEach((x) => {
+            const it = byId.get(x.parentElement.dataset.wid);
+            if (!it || !String(it.content || "").trim()) return;
+            const t = tkFmt(tkGet(it.content));
+            if (x.textContent !== t) x.textContent = t;
+          });
+        }
+      } else {
+        paintSrcTkBtn(null, "");
+      }
+      return;
+    }
+    srcStat.hidden = true;
+  }
   // 世界书条目列表（酒馆里的世界书和世界书文件共用）。
   // 2.11.34 列表块按 --n 预估高度（content-visibility），世界书这里以前没写，重画时高度先按一行算，点选条目后列表跳回顶部
   function renderWorldRows(items, from) {
     srcList.dataset.kind = "world";
     srcList._items = items;
     srcList._from = from;
+    const tk = tkSync() && tkEach();
+    srcList.classList.toggle("pa-tk-on", tk);
     const wq = qOf("src").toLowerCase();
     const shown = wq ? items.filter((it) => String(it.name).toLowerCase().includes(wq) || String(it.content || "").toLowerCase().includes(wq)) : items;
-    srcList.innerHTML = qBar("src") + (wq ? `<div class="pa-qsum">匹配 <b>${shown.length}</b> 条（名称或正文）</div>` : "") + `<div class="pa-loose" style="--n:${shown.length}">${shown.map((it) => `<div class="pa-row${st.picked.has(it.id) ? " pa-sel" : ""}${it.enabled ? "" : " pa-off"}" data-wid="${esc(it.id)}" tabindex="0"><span class="pa-check"></span><span class="pa-name">${markText(it.name, wq)}</span><button class="pa-icon-btn pa-peek" data-act="peek" aria-label="查看或编辑" title="查看或编辑">${ICON.eye}</button></div>`).join("") || `<p class="pa-empty">${wq ? "没有匹配的条目" : "没有条目"}</p>`}</div>`;
+    srcList.innerHTML = qBar("src") + (wq ? `<div class="pa-qsum">匹配 <b>${shown.length}</b> 条（名称或正文）</div>` : "") + `<div class="pa-loose" style="--n:${shown.length}">${shown.map((it) => `<div class="pa-row${st.picked.has(it.id) ? " pa-sel" : ""}${it.enabled ? "" : " pa-off"}" data-wid="${esc(it.id)}" tabindex="0"><span class="pa-check"></span><span class="pa-name">${markText(it.name, wq)}</span>${tk ? `<small class="pa-tk">${String(it.content || "").trim() ? tkFmt(tkGet(it.content)) : ""}</small>` : ""}<button class="pa-icon-btn pa-peek" data-act="peek" aria-label="查看或编辑" title="查看或编辑">${ICON.eye}</button></div>`).join("") || `<p class="pa-empty">${wq ? "没有匹配的条目" : "没有条目"}</p>`}</div>`;
+    paintSrcTk();
   }
   // 2.11.34 重画同一个来源（点选条目、展开分组）时保住列表的滚动位置；换了来源从头显示
   let srcShown = "";
@@ -344,17 +476,22 @@ function mountSuture(page, app) {
     if (srcList.scrollTop !== top) srcList.scrollTop = top;
   }
   async function renderSrcBody() {
-    if (regexSource()) return renderRegexSrc();
+    if (regexSource()) {
+      if (srcStat) srcStat.hidden = true;
+      return renderRegexSrc();
+    }
     const keyOf = (id) => `${st.srcType}:${st.srcType === "preset" ? st.srcPreset : st.srcType === "file" ? st.fileDraft?.name : ""}:${id}`;
     if (st.srcType === "preset" || st.srcType === "file" && st.fileKind !== "world") {
       let d;
       try {
         d = st.srcType === "preset" ? st.srcPreset ? getDraft(st.srcPreset) : null : st.fileDraft;
       } catch (e) {
+        if (srcStat) srcStat.hidden = true;
         srcList.innerHTML = `<p class="pa-empty">${esc(e.message)}</p>`;
         return;
       }
       if (!d) {
+        if (srcStat) srcStat.hidden = true;
         srcList.innerHTML = `<p class="pa-empty">${st.srcType === "file" ? "请选择文件" : "没有预设"}</p>`;
         return;
       }
@@ -362,14 +499,18 @@ function mountSuture(page, app) {
       st.srcFoldKey = `src:${ck}`;
       st.srcCollapsed = collapsedFrom(d, openSetFor(st.srcFoldKey));
       const sel = new Set(d.order.map((o) => o.identifier).filter((id) => st.picked.has(keyOf(id))));
-      srcList.innerHTML = qBar("src") + renderList(d, { mode: "source", selected: sel, collapsed: st.srcCollapsed, query: qOf("src"), searchBody: st.srcBody });
+      const tk = tkSync() && tkEach();
+      srcList.classList.toggle("pa-tk-on", tk);
+      srcList.innerHTML = qBar("src") + renderList(d, { mode: "source", selected: sel, collapsed: st.srcCollapsed, query: qOf("src"), searchBody: st.srcBody, tk });
       srcList.dataset.kind = "draft";
       srcList._draft = d;
       srcList._keyOf = keyOf;
+      paintSrcTk();
     } else if (st.srcType === "file" && st.fileKind === "world") {
       renderWorldRows(st.fileWorld.items, `世界书文件 ${st.fileWorld.name}`);
     } else if (st.srcType === "world") {
       if (!st.srcWorld) {
+        if (srcStat) srcStat.hidden = true;
         srcList.innerHTML = '<p class="pa-empty">没有世界书</p>';
         return;
       }
@@ -377,6 +518,7 @@ function mountSuture(page, app) {
       const wname = st.srcWorld;
       let items = st.worldCache.get(wname);
       if (!items) {
+        if (srcStat) srcStat.hidden = true;
         srcList.innerHTML = '<p class="pa-empty">读取中…</p>';
         try {
           items = await readWorldbook(wname);
@@ -389,6 +531,7 @@ function mountSuture(page, app) {
       }
       renderWorldRows(items, `世界书 ${wname}`);
     } else {
+      if (srcStat) srcStat.hidden = true;
       srcList.dataset.kind = "paste";
       const pasted = [...st.picked.entries()].filter(([k]) => k.startsWith("paste:"));
       srcList.innerHTML = `<div class="pa-form pa-paste">
@@ -402,7 +545,7 @@ function mountSuture(page, app) {
   }
   srcList.addEventListener("click", async (e) => {
     const qa = e.target.closest("[data-act=qedit],[data-act=qclear],[data-act=qbody]")?.dataset.act;
-    if (qa === "qedit") return qRow("src").querySelector("input").focus();
+    if (qa === "qedit") return softFocus(qRow("src").querySelector("input"));
     if (qa === "qclear") { setQuery("src", ""); return saveSettings(); }
     if (qa === "qbody") { st.srcBody = !st.srcBody; return renderSrc(); }
     const kind = srcList.dataset.kind;
@@ -421,7 +564,7 @@ function mountSuture(page, app) {
       const r = e.target.closest("[data-wid]");
       if (!r) return;
       const it = srcList._items.find((x) => x.id === r.dataset.wid);
-      if (peekBtn) return st.srcType === "file" ? editFileWorldEntry(it) : editWorldEntry(st.srcWorld, it.uid, it.name, it.content);
+      if (peekBtn) return st.srcType === "file" ? editFileWorldEntry(it, qOf("src")) : editWorldEntry(st.srcWorld, it.uid, it.name, it.content, qOf("src"));
       st.picked.has(it.id) ? st.picked.delete(it.id) : st.picked.set(it.id, { name: it.name, content: it.content, prompt: null, from: srcList._from, raw: it.raw });
       return paintPicked();
     }
@@ -442,14 +585,14 @@ function mountSuture(page, app) {
         }
         return paintPicked();
       }
-      toggleOpen(d, st.srcFoldKey, gid);
-      return renderSrc();
+      const sec = e.target.closest(".pa-group"), opening = !!sec?.classList.contains("pa-collapsed");
+      return foldMotion(sec, opening, () => { toggleOpen(d, st.srcFoldKey, gid); renderSrc(); }, () => srcList.querySelector(`.pa-group[data-gid="${CSS.escape(gid)}"]`));
     }
     const row = e.target.closest(".pa-row");
     if (!row) return;
     const id = row.dataset.id;
     const p = d.prompt(id);
-    if (peekBtn) return editPresetEntry(d, id);
+    if (peekBtn) return editPresetEntry(d, id, qOf("src"));
     if (d.isMarker(id)) return toast("系统位置条目不能缝合");
     const k = srcList._keyOf(id);
     st.picked.has(k) ? st.picked.delete(k) : st.picked.set(k, { name: p.name, content: p.content, prompt: p, from: d.name, srcDraft: d, srcId: id });
@@ -484,11 +627,11 @@ function mountSuture(page, app) {
       if (v.raw && rawPatch) Object.assign(v.raw, rawPatch);
     }
   }
-  async function editPresetEntry(d, id) {
+  async function editPresetEntry(d, id, searchQuery = "") {
     const p = d.prompt(id);
     if (!p) return;
     const file = d === st.fileDraft;
-    const r = await editEntrySheet(p, { marker: d.isMarker(id), hint: file ? "只改这次读入的文件内容，不会写回文件。" : `保存后写入预设「${d.name}」，可撤销。` });
+    const r = await editEntrySheet(p, { marker: d.isMarker(id), searchQuery, hint: file ? "只改这次读入的文件内容，不会写回文件。" : `保存后写入预设「${d.name}」，可撤销。` });
     if (!r) return;
     // 弹窗开着时草稿可能被换过（切换预设、别处修改），按名称重新取
     let dd = d;
@@ -506,8 +649,8 @@ function mountSuture(page, app) {
     toast("已保存", "success");
   }
   // 2.6.1 世界书文件里的条目：只改这次读入的内容
-  async function editFileWorldEntry(it) {
-    const r = await editEntrySheet({ name: it.name, content: it.content }, { promptOnly: true, hint: "只改这次读入的文件内容，不会写回文件。" });
+  async function editFileWorldEntry(it, searchQuery = "") {
+    const r = await editEntrySheet({ name: it.name, content: it.content }, { promptOnly: true, searchQuery, hint: "只改这次读入的文件内容，不会写回文件。" });
     if (!r || r.name === it.name && r.content === it.content) return;
     Object.assign(it, { name: r.name, content: r.content });
     Object.assign(it.raw, { comment: r.name, content: r.content });
@@ -516,8 +659,8 @@ function mountSuture(page, app) {
     renderSrc();
     toast("已保存", "success");
   }
-  async function editWorldEntry(wname, uid, name, content) {
-    const r = await editEntrySheet({ name, content }, { promptOnly: true, hint: `保存后写入世界书「${wname}」。` });
+  async function editWorldEntry(wname, uid, name, content, searchQuery = "") {
+    const r = await editEntrySheet({ name, content }, { promptOnly: true, searchQuery, hint: `保存后写入世界书「${wname}」。` });
     if (!r || r.name === name && r.content === content) return;
     const fields = { content: r.content };
     if (r.name !== name) fields.comment = r.name;
@@ -561,6 +704,18 @@ function mountSuture(page, app) {
     st.wbDraft = dd;
     st.wbMarker = fixPlace(dd, st.wbMarker);
   }
+  // 2.13.0 目标列表顶部的「放到最前」（列表里原来的「↑ 最前面」槽位只留作标记的落点，样式里藏起来）
+  function topChip(marker, draft) {
+    const on = marker?.at === "top";
+    let locText = "点下方条目选择插入位置";
+    if (on) locText = "列表最前";
+    else if (marker?.id && draft) {
+      const p = draft.prompt?.(marker.id);
+      if (p?.name) locText = `「${p.name}」之后`;
+      else locText = "已选位置";
+    }
+    return `<div class="pa-dst-status"><span class="pa-dst-st-dot${marker ? " on" : ""}" aria-hidden="true"></span><span class="pa-dst-st-txt"><small>插入落点</small><b>${esc(locText)}</b></span><button type="button" class="pa-dst-toppill${on ? " on" : ""}" data-act="top">${on ? "已置顶" : "放最前"}</button></div>`;
+  }
   async function renderDstWorld() {
     const slot = page.querySelector(".pa-dst-wbslot");
     try {
@@ -577,7 +732,7 @@ function mountSuture(page, app) {
     }
     const top = dstList.scrollTop;
     dstList.classList.add("pa-placing");
-    dstList.innerHTML = qBar("dst") + renderList(d, { mode: "target", place: true, inside: false, collapsed: new Set(), marker: st.wbMarker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody });
+    dstList.innerHTML = qBar("dst") + (qOf("dst") ? "" : topChip(st.wbMarker, d)) + renderList(d, { mode: "target", place: true, inside: false, collapsed: new Set(), marker: st.wbMarker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody });
     bar.hidden = false;
     ngbar.hidden = true;
     dstList.scrollTop = top;
@@ -593,6 +748,8 @@ function mountSuture(page, app) {
     page.querySelector(".pa-dst-wbslot").hidden = type !== "world";
     renderSrcPick();
     renderDst();
+    // 页头的保存状态、备份按钮跟着目标类型（缝到世界书时不显示预设的「撤销」）
+    if (typeof updateSavebar === "function") updateSavebar();
   }
   page.querySelector(".pa-dst-wbslot").addEventListener("click", async (e) => {
     if (!e.target.closest(".pa-dst-wb")) return;
@@ -603,6 +760,9 @@ function mountSuture(page, app) {
     renderDst();
   });
   function renderDst() {
+    // 新建分组只对预设目标有意义
+    const ngBtn = page.querySelector('.pa-pane [data-st="newgroup"]');
+    if (ngBtn) ngBtn.hidden = st.dstType === "world";
     if (st.dstType === "world") return renderDstWorld();
     let d;
     try {
@@ -622,16 +782,17 @@ function mountSuture(page, app) {
     st.dstCollapsed = collapsedFrom(d, openSetFor(st.dstFoldKey));
     const top = dstList.scrollTop;
     dstList.classList.add("pa-placing");
-    dstList.innerHTML = qBar("dst") + (st.newName || qOf("dst") ? "" : '<button class="pa-slot pa-slot-new" data-st="newgroup">＋ 新建分组…</button>') + renderList(d, { mode: "target", place: true, inside: !st.newName, collapsed: st.dstCollapsed, marker: st.newName ? null : st.marker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody });
+    const dstQuick = st.newName || qOf("dst") ? "" : topChip(st.marker, d);
+    dstList.innerHTML = qBar("dst") + dstQuick + renderList(d, { mode: "target", place: true, inside: !st.newName, collapsed: st.dstCollapsed, marker: st.newName ? null : st.marker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody });
     bar.hidden = !!st.newName;
     ngbar.hidden = !st.newName;
-    ngbar.querySelector(".pa-ng-n").textContent = st.newName ? `新分组「${st.newName}」的位置` : "";
+    // 2.18.0 底部胶囊内联命名 + 上方点选位置
     dstList.scrollTop = top;
     renderBar();
   }
   dstList.addEventListener("click", (e) => {
     const qa = e.target.closest("[data-act=qedit],[data-act=qclear],[data-act=qbody]")?.dataset.act;
-    if (qa === "qedit") return qRow("dst").querySelector("input").focus();
+    if (qa === "qedit") return softFocus(qRow("dst").querySelector("input"));
     if (qa === "qclear") { setQuery("dst", ""); return saveSettings(); }
     if (qa === "qbody") { st.dstBody = !st.dstBody; return renderDst(); }
     if (st.dstType === "world") {
@@ -640,7 +801,7 @@ function mountSuture(page, app) {
       if (e.target.closest("[data-act]")?.dataset.act === "peek") {
         const id = e.target.closest(".pa-row").dataset.id;
         const p = d2.prompt(id);
-        return editWorldEntry(d2.name, d2.wb[id].uid, p.name, p.content);
+        return editWorldEntry(d2.name, d2.wb[id].uid, p.name, p.content, qOf("dst"));
       }
       const m2 = placeFromClick(d2, e, false);
       if (!m2) return;
@@ -650,22 +811,28 @@ function mountSuture(page, app) {
     const d = target();
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (act === "peek") {
-      return editPresetEntry(d, e.target.closest(".pa-row").dataset.id);
+      return editPresetEntry(d, e.target.closest(".pa-row").dataset.id, qOf("dst"));
     }
     const head = e.target.closest(".pa-ghead");
     if (head && act === "collapse") {
-      const gid = head.dataset.gid;
-      toggleOpen(d, st.dstFoldKey, gid);
-      return renderDst();
+      const gid = head.dataset.gid, sec = head.closest(".pa-group"), opening = !!sec?.classList.contains("pa-collapsed");
+      return foldMotion(sec, opening, () => { toggleOpen(d, st.dstFoldKey, gid); renderDst(); }, () => dstList.querySelector(`.pa-group[data-gid="${CSS.escape(gid)}"]`));
     }
     const m = placeFromClick(d, e, !st.newName);
     if (!m) return;
     if (st.newName) {
+      const inp = ngbar.querySelector(".pa-ng-in");
+      const gname = (inp?.value || "").trim();
+      if (!gname) {
+        toast("先在底部输入新分组名称");
+        inp?.focus();
+        return;
+      }
       // 新建空白分组：放好以后，缝合位置就定在这个新组里
       const p = placeOf(d, m);
       let gid = null;
-      mutate(d, `新建分组「${st.newName}」`, (x) => { gid = x.createEmptyGroup(st.newName, p.where.index === 0 ? "" : p.where.after); });
-      toast(`已新建分组「${st.newName}」`, "success");
+      mutate(d, `新建分组「${gname}」`, (x) => { gid = x.createEmptyGroup(gname, p.where.index === 0 ? "" : p.where.after); });
+      toast(`已新建分组「${gname}」`, "success");
       st.newName = null;
       toggleOpen(d, st.dstFoldKey, gid, true);
       st.marker = { at: "gstart", gid };
@@ -711,14 +878,15 @@ function mountSuture(page, app) {
       anchor.classList.add("pa-after-at");
       anchor.after(mark);
     }
+    // 顶部「插入落点」状态条跟着换成新位置（和整个重画时一样）
+    const status = dstList.querySelector(".pa-dst-status");
+    if (status) status.replaceWith(el2(topChip(m, target())));
     return true;
   }
   // ---- 🔍 搜索：点放大镜在栏头下方展开输入框，边打边在「从」「到」的列表里筛出来（和预设页一样）；
-  // 搜的词存进设置，关掉面板后列表仍按它筛；点输入框右侧 ✕ 或再点放大镜清除
-  const qStore = () => {
-    if (!settings().sutureQuery || typeof settings().sutureQuery !== "object") settings().sutureQuery = {};
-    return settings().sutureQuery;
-  };
+  // 2.12.17 搜的词只在面板开着时记着（切页签回来还在），关掉面板就清空，不再隔天还悄悄筛着列表
+  if (settings().sutureQuery) { delete settings().sutureQuery; saveSettings(); }
+  const qStore = () => sutureQueryMem;
   const qKey = (side) => side === "src" ? (st.srcType === "world" ? "qSrcWb" : "qSrc") : (st.dstType === "world" ? "qDstWb" : "qDst");
   const qOf = (side) => String(qStore()[qKey(side)] || "").trim();
   const qRow = (side) => page.querySelector(`.pa-qrow[data-qside="${side}"]`);
@@ -728,9 +896,29 @@ function mountSuture(page, app) {
     for (const side of ["src", "dst"]) {
       const q = qOf(side), row = qRow(side), inp = row.querySelector("input");
       const off = side === "src" && (st.srcType === "paste" || regexSource());
-      row.hidden = off || !(q || qOpen[side]);
+      const open = !off && !!(q || qOpen[side]);
+      row.hidden = !open;
+      const paneEl = row.parentElement;
+      paneEl?.classList.toggle("pa-pane-q-active", open);
+      if (open && paneEl) {
+        const pr = paneEl.getBoundingClientRect();
+        const pickEl = side === "src"
+          ? paneEl.querySelector(".pa-src-pick")
+          : (st.dstType === "world" ? paneEl.querySelector(".pa-dst-wbslot") : paneEl.querySelector(".pa-dst-picker"));
+        const qbtnEl = paneEl.querySelector(`[data-st="${side}search"]`);
+        if (pickEl && qbtnEl && pr.width > 0) {
+          const a = pickEl.getBoundingClientRect();
+          const b = qbtnEl.getBoundingClientRect();
+          const l = Math.max(8, Math.round(a.left - pr.left));
+          const r = Math.max(8, Math.round(pr.right - b.right));
+          row.style.setProperty("left", l + "px", "important");
+          row.style.setProperty("right", r + "px", "important");
+        }
+      }
       if (document.activeElement !== inp && inp.value.trim() !== q) inp.value = q;
-      page.querySelector(`[data-st="${side}search"]`).classList.toggle("on", !row.hidden);
+      const clr = row.querySelector(`[data-qclr="${side}"]`);
+      if (clr) clr.hidden = !inp.value;
+      page.querySelector(`[data-st="${side}search"]`).classList.toggle("on", open);
     }
   }
   function setQuery(side, v) {
@@ -741,20 +929,20 @@ function mountSuture(page, app) {
   for (const side of ["src", "dst"]) {
     const inp = qRow(side).querySelector("input");
     onSearchInput(inp, () => setQuery(side, inp.value.trim()));
-    inp.addEventListener("change", () => saveSettings());
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !imeEnter(e)) { e.preventDefault(); inp.blur(); } });
     qRow(side).querySelector(".pa-qx").addEventListener("click", () => closeSearch(side));
+    qRow(side).querySelector(`[data-qclr="${side}"]`)?.addEventListener("click", () => { const i = qRow(side).querySelector("input"); i.value = ""; setQuery(side, ""); softFocus(i); });
   }
   function closeSearch(side) {
     qOpen[side] = false;
     qRow(side).querySelector("input").value = "";
-    if (qOf(side)) { setQuery(side, ""); saveSettings(); } else paintQBtns();
+    if (qOf(side)) setQuery(side, ""); else paintQBtns();
   }
   function searchBox(side) {
     if (!qRow(side).hidden) return closeSearch(side);
     qOpen[side] = true;
     paintQBtns();
-    qRow(side).querySelector("input").focus();
+    softFocus(qRow(side).querySelector("input"));
   }
   function searchSrc() { if (st.srcType !== "paste") return searchBox("src"); }
   function searchDst() { return searchBox("dst"); }
@@ -768,7 +956,7 @@ function mountSuture(page, app) {
     }
     const m = st.dstType === "world" ? st.wbMarker : st.marker;
     const pn = bar.querySelector(".pa-picked-n");
-    pn.textContent = n ? `已选 ${n} 条 ▸` : "未选条目";
+    pn.innerHTML = n ? `已选 ${n} 条<span class="fold-caret" aria-hidden="true">${FOLD_SVG}</span>` : "未选条目";
     pn.disabled = !n;
     bar.querySelector(".pa-where").textContent = d && m ? `位置：${st.dstType === "world" ? `世界书「${d.name}」，` : ""}${placeText(d, m)}` : st.dstType === "world" ? "在「到」点条目选位置" : "在「到」点选位置";
     bar.querySelector("[data-st=go]").disabled = !(n && m);
@@ -777,6 +965,7 @@ function mountSuture(page, app) {
     const qb = bar.querySelector("[data-st=aiqueue]");
     qb.hidden = !(qn && !n && st.dstType === "preset");
     qb.textContent = `接着缝 ${qn} 条`;
+    qb.setAttribute("aria-label", `接着缝 ${qn} 条，继续下一组 AI 推荐`);
     if (!qb.hidden) bar.querySelector(".pa-where").textContent = "AI 推荐的下一组";
     swbar.querySelector(".pa-sw-n").textContent = n ? ` ${n}` : "";
     swbar.querySelector(".pa-sw-pos").textContent = m ? " ✓" : "";
@@ -792,7 +981,7 @@ function mountSuture(page, app) {
   // 2.11.35 推荐记录：同一批条目、同一个目标预设（发出去的内容一样）每次推荐都留下，最多 5 次，窗口顶部切换对照；
   // 有两次以上时每组写明「几次里有几次推荐这里」。存在本浏览器，留最近 10 批。再打开时用的 API 和最近一次一样就直接显示，不一样就重新推荐
   st.aiQueue = [];
-  const AIP_KEY = "presetAtelier:aiplace", AIP_RUNS = 5, AIP_BATCHES = 10;
+  const AIP_KEY = "mcdonalds:aiplace", AIP_RUNS = 5, AIP_BATCHES = 10;
   let aipMem = null;
   const aipAll = () => {
     if (!aipMem) {
@@ -1054,44 +1243,65 @@ function mountSuture(page, app) {
     if (a === "aiplace") return aiPlace();
     if (a === "aiqueue") return aiQueueNext();
     if (a === "regex") return regexSuture();
-    if (a === "migrate") migrate();
+    if (a === "migrate") return migrateAsk();
     if (a === "picked") return pickedSheet();
     if (a === "srcsearch") return searchSrc();
     if (a === "dstsearch") return searchDst();
-    if (a === "srctype") return setSrcType(await pickName({ title: "从哪里缝", current: st.srcType, search: false, items: SRC_TYPES.map(([k, l]) => ({ value: k, label: l, sub: { regex: "缝合预设中的正则", file: "预设、世界书或正则文件" }[k] || "" })) }));
-    if (a === "dsttype") return setDstType(await pickName({ title: "缝到哪里", current: st.dstType, search: false, items: [{ value: "preset", label: "预设" }, { value: "world", label: "世界书" }] }));
+    if (a === "srctype") return setSrcType(await pickName({ title: "从哪里缝", current: st.srcType, search: false, items: SRC_TYPES.map(([k, l]) => ({ value: k, label: l, sub: { file: "预设、世界书或正则" }[k] || "" })) }));
+    if (a === "dsttype") return setDstType(await pickName({ title: "缝到哪里", current: st.dstType, search: false, items: st.srcType === "regex" ? [{ value: "preset", label: "预设正则" }] : [{ value: "preset", label: "预设" }, { value: "world", label: "世界书" }] }));
     if (a === "srcmenu") {
       // 2.6.1 缝合正则移到来源类型「正则」；预设文件里的正则从这里缝
       let fileRegex = 0;
       try { fileRegex = st.srcType === "file" && st.fileKind === "preset" ? presetRegexList(st.fileDraft).length : 0; } catch {}
-      const v = await pickBox("更多操作", [
-        ...fileRegex ? [{ label: "缝合文件中的正则…", sub: `文件中有 ${fileRegex} 条正则`, value: "regex" }] : [],
-        { label: "搬到新版…", sub: "来源选旧版、目标选新版，将旧版中缝入的条目按原位置搬到新版", value: "migrate" },
-        { label: "清空已选条目", value: "clearpicked" }
-      ]);
+      const menuItems = [
+        ...(fileRegex ? [{ label: "缝合文件中的正则", sub: `文件中有 ${fileRegex} 条正则`, value: "regex" }] : []),
+        { label: "搬到新版", sub: "只搬走旧版里自己缝入的条目，按原位置放进新版", value: "migrate" }
+      ];
+      const v = await pickBox("工具", menuItems, { cls: "pa-pop-rich" });
       if (v === "regex") return regexSuture();
-      if (v === "migrate") {
-        if (st.srcType !== "preset" || st.dstType !== "preset") return toast("请把来源和目标都切到「预设」：来源选旧版，目标选新版");
-        return migrate();
-      }
-      if (v === "clearpicked") {
-        st.picked.clear();
-        renderSrc();
-        return renderBar();
-      }
+      if (v === "regexask") return regexSuture({ ask: true });
+      if (v === "migrate") return migrateAsk();
     }
     if (a === "wbundo") undoWorld();
     if (a === "newgroup") {
-      const n = await promptBox("新分组名称", "", "例如：文风");
-      if (!n) return;
-      st.newName = n;
+      st.newName = true;
       renderDst();
+      const inp = ngbar.querySelector(".pa-ng-in");
+      if (inp) { inp.value = ""; setTimeout(() => inp.focus(), 30); }
     }
     if (a === "ngcancel") {
       st.newName = null;
       renderDst();
     }
   });
+  // 2.12.17 选旧版、新版：一个窗口两个下拉框，可一键互换。默认按来源、目标填好
+  async function pickVersions(title, oldName, newName) {
+    const names = listPresets();
+    const opt = (cur) => `<option value="">（选一个预设）</option>${names.map((n) => `<option value="${esc(n)}"${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("")}`;
+    const body = el(`<div class="pa-form pa-verpick">
+        <label class="pa-field"><span>旧版</span><select class="pa-select" data-v="old">${opt(oldName)}</select></label>
+        <button type="button" class="pa-btn pa-btn-s pa-verswap" data-v="swap">⇄ 互换</button>
+        <label class="pa-field"><span>新版</span><select class="pa-select" data-v="new">${opt(newName)}</select></label>
+      </div>`);
+    body.querySelector("[data-v=swap]").addEventListener("click", () => {
+      const a = body.querySelector("[data-v=old]"), b = body.querySelector("[data-v=new]");
+      [a.value, b.value] = [b.value, a.value];
+    });
+    return sheet({ title, place: "center", body, noFocus: true, actions: [{ label: "取消", value: null }, { label: "下一步", kind: "primary", validate: (w) => {
+      const o = w.querySelector("[data-v=old]").value, n = w.querySelector("[data-v=new]").value;
+      if (!o || !n) { toast("请选好旧版和新版"); return false; }
+      if (o === n) { toast("旧版和新版是同一个预设"); return false; }
+      return true;
+    }, value: (w) => ({ old: w.querySelector("[data-v=old]").value, neu: w.querySelector("[data-v=new]").value }) }] });
+  }
+  // 搬到新版：来源、目标都是预设且不同时直接比对；否则先选旧版、新版
+  async function migrateAsk() {
+    const src = st.srcType === "preset" ? st.srcPreset : null;
+    const dst = st.dstType === "preset" ? focusPreset() : null;
+    if (src && dst && src !== dst) return migrate(src, dst);
+    const r = await pickVersions("搬到新版", src, dst);
+    if (r) return migrate(r.old, r.neu);
+  }
   // 已选条目清单：跨预设、世界书、粘贴选的都在这里，可以单独去掉
   async function pickedSheet() {
     if (!st.picked.size) return;
@@ -1108,7 +1318,7 @@ function mountSuture(page, app) {
       paint();
       renderSrc();
     });
-    await sheet({ title: "已选的条目", body, actions: [{ label: "完成", kind: "primary", value: true }] });
+    await sheet({ title: "已选的条目", place: "center", body, actions: [{ label: "完成", kind: "primary", value: true }] });
     renderSrc();
   }
   // 这条材料所在的来源分组是不是整组都选了（酒馆位置条目不算）
@@ -1150,7 +1360,7 @@ function mountSuture(page, app) {
           if (!srcProfs.has(src.srcDraft)) srcProfs.set(src.srcDraft, profilePreset(src.srcDraft));
           desc = describeEntry(src.srcDraft, src.srcId, srcProfs.get(src.srcDraft));
         } catch (e) {
-          console.warn("[焦香鸡翅] 来源分析失败", e);
+          console.warn("[麦当劳] 来源分析失败", e);
         }
       }
       // 缝后开关默认与来源条目一致：来源开着就勾选，关着就不勾选（看条目自身开关，不看分组总开关）
@@ -1181,12 +1391,12 @@ function mountSuture(page, app) {
       return acc;
     }, []));
     const grpDefault = groupKeys.length ? "keep" : "none";
-    const grpRow = gid || !single || spec ? "" : `<div class="pa-field-row pa-grp-row"><span>分组</span>
-                <select class="pa-select pa-select-s" data-g="grp">
-                    ${groupKeys.length ? `<option value="keep">保留原分组（${esc(groupKeys.map((g) => g.name).join("、"))}）</option>` : ""}
-                    <option value="none" ${grpDefault === "none" ? "selected" : ""}>不分组</option>
-                    <option value="new">放入新分组</option>
-                </select>
+    const grpOpts = [...(groupKeys.length ? [["keep", `保留原分组`]] : []), ["none", "不分组"], ["new", "放入新分组"]];
+    const grpRow = gid || !single || spec ? "" : `<div class="pa-tc-field pa-grp-row"><span class="pa-tc-k">归入分组</span>
+                <input type="hidden" data-g="grp" value="${grpDefault}">
+                <div class="pa-seg pa-seg-s pa-grp-seg" role="radiogroup" aria-label="归入分组">
+                    ${grpOpts.map(([val, lbl]) => `<button type="button" role="radio" class="${val === grpDefault ? "on" : ""}" aria-checked="${val === grpDefault}" data-grp-opt="${val}">${esc(lbl)}</button>`).join("")}
+                </div>
                 <input class="pa-input pa-input-s" data-g="gname" placeholder="新分组名称" hidden></div>`;
     const fromLabel = (it) => {
       const f = String(it.src.from || "").replace(/^世界书\s*/, "");
@@ -1197,22 +1407,26 @@ function mountSuture(page, app) {
       tgtProf.lines.length ? `<b class="pa-sub">目标预设怎样让条目生效</b><ul class="pa-notes">${tgtProf.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : "",
       ...[...srcProfs].map(([sd, pr]) => pr.lines.length ? `<b class="pa-sub">来源「${esc(sd.name)}」怎样让条目生效</b><ul class="pa-notes">${pr.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : "")
     ].join("");
+    // 2.12.20 总控卡收成三行：去向摘要（详情 ▾ 展开分组、写法、注明来源）、缝后开启、接入思维链
+    const detId = accId("tc");
+    const details = `${grpRow}
+                <div class="pa-tc-field" data-mode-sec><span class="pa-tc-k">条目写法</span>
+                <div class="pa-modebar"><span class="pa-modebar-n" aria-live="polite"></span><div class="pa-seg pa-seg-s" role="group" aria-label="条目写法"><button type="button" data-g="mode-raw" aria-pressed="false">原样</button><button type="button" data-g="mode-fix" aria-pressed="false">按目标写法</button></div></div>
+                <small data-mode-hint></small>
+                <label class="pa-inline-check"><input type="checkbox" data-g="inj" ${settings().followTargetInjection ? "checked" : ""}> 角色和位置也随目标</label>
+                ${analysisLines ? `<details class="pa-explain"><summary>分析</summary><div class="pa-explain-body">${analysisLines}</div></details>` : ""}
+                </div>
+                <div class="pa-tc-from"><label class="pa-inline-check"><input type="checkbox" data-g="from" ${settings().nameWithSource ? "checked" : ""}> 名称后注明来源</label><small>记住此偏好</small></div>`;
     const body = el(`<div class="pa-review">
             <div class="pa-target-card">
-                ${single ? `<div><b>位置：${esc(placeText(d, marker))}</b></div>
-                ${grpRow}` : `<div><b>缝到 ${posCache.size} 个位置</b></div><small>按来源中的位置分别放置，见各条详情</small>`}
-                <label class="pa-inline-check"><input type="checkbox" data-g="from" ${settings().nameWithSource ? "checked" : ""}> 名称后注明来源</label>
-                <div class="pa-rv-sec" data-mode-sec>
-                <div class="pa-modebar"><span class="pa-modebar-n" aria-live="polite"></span><button type="button" class="pa-btn pa-btn-s" data-g="mode-raw">全部原样</button><button type="button" class="pa-btn pa-btn-s" data-g="mode-fix">全部按目标写法</button></div>
-                <small data-mode-hint></small>
-                <label class="pa-inline-check"><input type="checkbox" data-g="inj" ${settings().followTargetInjection ? "checked" : ""}> 按目标写法时，角色和位置也随目标</label>
-                ${analysisLines ? `<details class="pa-explain"><summary>两边写法的分析</summary><div class="pa-explain-body">${analysisLines}</div></details>` : ""}
+                <div class="pa-tc-row pa-tc-where">
+                    <div class="pa-tc-t"><b>${single ? `到${esc(placeText(d, marker))}` : `缝到 ${posCache.size} 个位置`}</b><small data-tc-sum></small></div>
+                    <button type="button" class="pa-btn pa-btn-s pa-tc-more" data-g="more" aria-expanded="false" aria-controls="${detId}">详情${CARET_SVG}</button>
                 </div>
-                <div class="pa-rv-sec">${sutureEnableTools()}</div>
-                <div class="pa-rv-sec">
-                <div class="pa-hookbar"><span class="pa-hookbar-n"></span><button class="pa-btn pa-btn-s" data-g="hook-all">全部接入</button><button class="pa-btn pa-btn-s" data-g="hook-rec">推荐接入</button><button class="pa-btn pa-btn-s" data-g="hook-none">全部不接入</button></div>
-                <small>每接入一条，思考多一个问题</small>
-                </div>
+                ${accBox(`<div class="pa-tc-det">${details}</div>`, false, detId)}
+                ${sutureEnableTools()}
+                <div class="pa-tc-row pa-hookbar" title="每接入一条，思考多一个问题"><span class="pa-tc-k pa-hookbar-n"></span><div class="pa-seg pa-seg-s" role="group" aria-label="接入思维链"><button type="button" data-g="hook-none" aria-pressed="false">不接入</button><button type="button" data-g="hook-rec" aria-pressed="false">推荐</button><button type="button" data-g="hook-all" aria-pressed="false">全部</button></div></div>
+                <p class="pa-warn pa-hookbar-warn" hidden></p>
             </div>
             <div class="pa-items"></div>
         </div>`);
@@ -1273,7 +1487,7 @@ function mountSuture(page, app) {
       try {
         it.hook = planHook(d, where, gid, { content: chosen.content, name: it.src.name, label: planFix.label }, { taken, varName: it.choice.hookVar || void 0, question: it.choice.hookQ ?? void 0, srcCot, allowSlot: mode === "slot" || planFix.slotAllowed, collector: collectors.length ? d.prompt(collectors[0])?.name : null, analysis });
       } catch (e) {
-        console.warn("[焦香鸡翅] 思维链检查失败", e);
+        console.warn("[麦当劳] 思维链检查失败", e);
         it.hook = { status: "skip", on: false, text: "思维链检查出错，已跳过" };
       }
       // 搬到新版：没有缝合记录的条目，原预设的思维链读取过它就默认接入
@@ -1312,17 +1526,16 @@ function mountSuture(page, app) {
       ].join("");
       const showAdv = mode !== "raw" && (/[{]{2}/.test(chosen.content) || t.headerTpl || t.tagTpl || t.ownTag);
       const modeLabel = { raw: "原样", fix: "按目标写法", slot: "加入多选一" }[mode];
-      const hookLabel = it.hook.status !== "hook" ? "" : it.hookOn ? '<span class="pa-chip pa-chip-cot">接入思维链</span>' : it.hook.on ? '<span class="pa-chip pa-chip-dim">推荐接入</span>' : "";
-      // 默认收起，只显示一行摘要；点开看详情
-      return `<article class="pa-item${it.open ? " open" : ""}" data-i="${i}">
-                <header class="pa-item-head" data-c="toggle"><span class="pa-item-name">${esc(nameOf(it))}</span><span class="pa-item-caret">${it.open ? "▾" : "▸"}</span>
-                <span class="pa-item-meta"><label class="pa-item-on" title="缝进去以后是开着还是关着。不想缝这一条，请回到来源里取消选择"><input type="checkbox" data-c="on" ${it.enabled ? "checked" : ""}>缝后开启</label><span class="pa-badges"><span class="pa-chip">${modeLabel}</span>${hookLabel}${warns.length ? `<span class="pa-chip pa-chip-warn">提醒 ${warns.length}</span>` : ""}</span></span></header>
-                <div class="pa-item-body"${it.open ? "" : " hidden"}>
+      const hookSub = it.hook.status !== "hook" ? "" : it.hookOn ? " · 接入思维链" : it.hook.on ? " · 推荐接思维链" : " · 可接思维链";
+      // 默认收起，只显示一行状态；点开在下面呼吸展开详情
+      return `<article class="pa-item${it.open ? " open" : ""}${it.enabled ? "" : " pa-item-off"}" data-i="${i}">
+                ${sutureItemHead(i, it.open, nameOf(it), esc(modeLabel + hookSub), warns.length, it.enabled)}
+                ${accBox(`<div class="pa-item-body">
+                ${warns.length ? `<div class="pa-item-warns">${warns.map((w) => `<p class="pa-warn">${esc(w)}</p>`).join("")}</div>` : ""}
                 <label class="pa-field"><span>条目名称</span><input class="pa-input pa-input-s" data-c="name" value="${esc(nameOf(it))}"></label>
                 ${single ? "" : `<small class="pa-from">位置：${esc(placeText(d, it.pos.marker))}</small>`}
                 ${it.desc ? `<details class="pa-was"><summary>在「${esc(it.src.from || "")}」中的作用</summary><ul class="pa-notes">${it.desc.lines.map((l) => `<li>${esc(l)}</li>`).join("")}${it.desc.cot ? `<li>${esc(it.desc.cot.text)}</li>` : ""}</ul></details>` : `<small class="pa-from">来自 ${esc(it.src.from || "")}</small>`}
                 <div class="pa-modes" role="radiogroup">${modes}</div>
-                ${warns.length ? `<ul class="pa-notes">${warns.map((w) => `<li class="pa-warn">${esc(w)}</li>`).join("")}</ul>` : ""}
                 ${hookBlock(it)}
                 ${showAdv ? `<details class="pa-adv" ${it.choice.adv ? "open" : ""}><summary>高级</summary>
                 <div class="pa-item-ctl">
@@ -1334,7 +1547,7 @@ function mountSuture(page, app) {
                 <details class="pa-body" ${it.bodyOpen ? "open" : ""}><summary>缝合后的完整正文${it.manual != null ? "（已手动修改）" : ""}</summary>
                 <textarea class="pa-input pa-text" data-c="content" spellcheck="false">${esc(it.manual ?? it.finalContent)}</textarea>
                 ${it.manual != null ? '<button class="pa-link" data-c="reset">撤销手动修改，按上方选项重新生成</button>' : ""}</details>
-                </div>
+                </div>`, it.open, `pa-item-acc-${i}`)}
             </article>`;
     };
     const rerender = (art, it) => {
@@ -1354,32 +1567,51 @@ function mountSuture(page, app) {
     const recommended = () => hookable().filter((it) => it.hook.on && it.enabled);
     const paintHookBar = () => {
       const bar = body.querySelector(".pa-hookbar");
-      const n = hookable().length, rec = recommended().length;
+      const hk = hookable(), recs = recommended();
+      const n = hk.length, rec = recs.length;
+      const on = items.filter((it) => it.hookOn);
       bar.hidden = !n;
-      bar.querySelector("[data-g=hook-rec]").textContent = `推荐接入（${rec}）`;
-      bar.querySelector(".pa-hookbar-n").textContent = `思维链：已接入 ${items.filter((it) => it.hookOn).length} / ${n}`;
-      let warn = bar.querySelector(".pa-hookbar-warn");
-      if (!warn) { warn = document.createElement("p"); warn.className = "pa-warn pa-hookbar-warn"; bar.append(warn); }
-      warn.hidden = rec <= 10;
+      bar.querySelector("[data-g=hook-rec]").textContent = `推荐 ${rec}`;
+      bar.querySelector(".pa-hookbar-n").textContent = `接入思维链 ${on.length}/${n}`;
+      const now = !on.length ? "hook-none" : rec && on.length === rec && recs.every((it) => it.hookOn) ? "hook-rec" : on.length === n ? "hook-all" : "";
+      bar.querySelectorAll("[data-g]").forEach((b) => { const x = b.dataset.g === now; b.classList.toggle("on", x); b.setAttribute("aria-pressed", String(x)); });
+      const seg = bar.querySelector(".pa-seg");
+      now ? seg.removeAttribute("data-none") : seg.setAttribute("data-none", "1");
+      const warn = body.querySelector(".pa-hookbar-warn");
+      warn.hidden = !n || rec <= 10;
       warn.textContent = rec > 10 ? `推荐的 ${rec} 条在来源中已被思维链读取。全部接入将增加 ${rec} 个思考问题，思考变长、易爆思维链。整套缝合时，只接入需重点落实的几条。` : "";
     };
     paintHookBar();
     // 写法批量切换：只算能选的条目；「全部按目标写法」不动已选多选一的条目
     const modeTarget = single ? `目标：${t.summary}${tgtWr.length ? `，在 <${tgtWr.join("> / <")}> 内` : ""}` : "";
+    const grpSel = body.querySelector("[data-g=grp]");
+    const grpName = body.querySelector("[data-g=gname]");
+    const paintSum = () => {
+      const ch = items.filter((it) => it.choosable);
+      const fix = ch.filter((it) => it.mode !== "raw").length;
+      const grp = !grpSel ? "" : grpSel.value === "keep" ? "保留原分组" : grpSel.value === "new" ? (grpName.value.trim() ? `放入新分组「${grpName.value.trim()}」` : "放入新分组") : "不分组";
+      const mode = ch.length ? `按目标写法 ${fix}/${ch.length}` : "原样（与目标一致）";
+      body.querySelector("[data-tc-sum]").textContent = [grp, mode, body.querySelector("[data-g=from]").checked ? "注明来源" : ""].filter(Boolean).join(" · ");
+    };
     const paintModeBar = () => {
       const sec = body.querySelector("[data-mode-sec]");
       const ch = items.filter((it) => it.choosable);
-      // 没有可选的条目时仍显示这一段；只藏起按钮和只对按目标写法有用的勾选
+      // 没有可选的条目时只写一行说明；有可选的条目时是「原样 | 按目标写法」滑动两段
       const none = !ch.length;
-      sec.querySelectorAll(".pa-modebar .pa-btn").forEach((b) => { b.hidden = none; });
+      sec.querySelector(".pa-modebar .pa-seg").hidden = none;
       sec.querySelector("[data-g=inj]").closest("label").hidden = none;
       const fix = ch.filter((it) => it.mode !== "raw").length;
-      sec.querySelector(".pa-modebar-n").textContent = none ? "写法：全部原样" : `写法：按目标写法 ${fix} / ${ch.length}`;
+      sec.querySelector(".pa-modebar-n").textContent = none ? "全部原样，两边写法相同" : `按目标写法 ${fix}/${ch.length}`;
+      const now = none ? "" : fix === 0 ? "mode-raw" : fix === ch.length ? "mode-fix" : "";
+      sec.querySelectorAll(".pa-modebar [data-g]").forEach((b) => { const x = b.dataset.g === now; b.classList.toggle("on", x); b.setAttribute("aria-pressed", String(x)); });
+      const seg = sec.querySelector(".pa-modebar .pa-seg");
+      now ? seg.removeAttribute("data-none") : seg.setAttribute("data-none", "1");
       const sameN = items.length - ch.length;
-      const note = [modeTarget, none ? "两边写法相同" : sameN ? `${sameN} 条两边写法相同` : ""].filter(Boolean).join("；");
+      const note = [modeTarget, !none && sameN ? `${sameN} 条两边写法相同` : ""].filter(Boolean).join("；");
       const hint = sec.querySelector("[data-mode-hint]");
       hint.textContent = note;
       hint.hidden = !note;
+      paintSum();
     };
     paintModeBar();
     body.querySelector(".pa-modebar").addEventListener("click", (e) => {
@@ -1396,6 +1628,10 @@ function mountSuture(page, app) {
       paintHookBar();
       paintModeBar();
     });
+    body.querySelector("[data-g=more]").addEventListener("click", (e) => {
+      const btn = e.currentTarget, acc = body.querySelector(`#${detId}`);
+      accSet(acc, !acc.classList.contains("open"), btn);
+    });
     body.querySelector(".pa-hookbar").addEventListener("click", (e) => {
       const g = e.target.closest("[data-g]")?.dataset.g;
       if (!g) return;
@@ -1407,17 +1643,43 @@ function mountSuture(page, app) {
       paintHookBar();
     });
     bindSutureEnableTools(body, items);
-    body.addEventListener("change", (e) => { if (e.target.matches("[data-enable-toggle], .pa-items [data-c=on]")) paintHookBar(); });
-    body.querySelector("[data-enable-source]")?.addEventListener("click", () => paintHookBar());
-    const grpSel = body.querySelector("[data-g=grp]");
-    const grpName = body.querySelector("[data-g=gname]");
-    grpSel?.addEventListener("change", () => {
-      grpName.hidden = grpSel.value !== "new";
-      if (!grpName.hidden) grpName.focus();
+    body.addEventListener("pa-enable-change", () => paintHookBar());
+    const grpSeg = body.querySelector(".pa-grp-seg");
+    const applyGrp = (val) => {
+      if (!grpSel || !val) return;
+      grpSel.value = val;
+      grpSeg?.querySelectorAll("[data-grp-opt]").forEach((b) => {
+        const on = b.dataset.grpOpt === val;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-checked", String(on));
+      });
+      if (grpName) {
+        grpName.hidden = val !== "new";
+        if (!grpName.hidden) softFocus(grpName);
+      }
+      paintSum();
+    };
+    grpSeg?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-grp-opt]");
+      if (!btn) return;
+      applyGrp(btn.dataset.grpOpt);
     });
+    grpSeg?.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const btns = [...grpSeg.querySelectorAll("[data-grp-opt]")];
+      const idx = btns.findIndex((b) => b.classList.contains("on"));
+      if (idx < 0 || !btns.length) return;
+      e.preventDefault();
+      const next = btns[(idx + (e.key === "ArrowRight" ? 1 : btns.length - 1)) % btns.length];
+      applyGrp(next.dataset.grpOpt);
+      next.focus();
+    });
+    grpSel?.addEventListener("change", () => applyGrp(grpSel.value));
+    grpName?.addEventListener("input", paintSum);
     body.querySelector("[data-g=from]").addEventListener("change", (e) => {
       settings().nameWithSource = e.target.checked;
       saveSettings();
+      paintSum();
       box.querySelectorAll(".pa-item").forEach((art) => {
         const it = items[Number(art.dataset.i)];
         const inp = art.querySelector("[data-c=name]");
@@ -1435,7 +1697,7 @@ function mountSuture(page, app) {
       const c2 = e.target.dataset.c;
       if (c2 === "on") {
         it.enabled = e.target.checked;
-        return;
+        return paintHookBar();
       }
       if (c2 === "name") {
         it.customName = e.target.value;
@@ -1459,14 +1721,8 @@ function mountSuture(page, app) {
       paintHookBar();
       if (c2 === "mode") paintModeBar();
     });
+    bindItemAcc(box, items);
     box.addEventListener("click", (e) => {
-      const head = e.target.closest("[data-c=toggle]");
-      if (head && !e.target.closest("input, .pa-item-on")) {
-        const art = head.closest(".pa-item");
-        const it = items[Number(art.dataset.i)];
-        it.open = !it.open;
-        return rerender(art, it);
-      }
       if (e.target.dataset.c !== "reset") return;
       const art = e.target.closest(".pa-item");
       const it = items[Number(art.dataset.i)];
@@ -1479,7 +1735,9 @@ function mountSuture(page, app) {
       kind: "primary",
       validate: () => {
         if (grpSel?.value === "new" && !grpName.value.trim()) {
-          grpName.focus();
+          const det = grpName.closest(".pa-acc[data-acc]");
+          if (det && !det.classList.contains("open")) accSet(det, true, body.querySelector("[data-g=more]"));
+          if (softFocus(grpName)) requestAnimationFrame(() => grpName.focus());
           toast("请填写新分组名称");
           return false;
         }
@@ -1630,14 +1888,14 @@ function mountSuture(page, app) {
             <span class="pa-mode-head"><input type="radio" name="pa-wmode-${i}" data-c="mode" value="${value}" ${mode === value ? "checked" : ""}><b>${esc(title)}</b><small>${esc(sub)}</small></span>
             <pre class="pa-snip">${snip(content)}</pre>${mode === value && value === "fix" && plan.changes.length ? `<ul class="pa-notes">${plan.changes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</label>`;
       const w = it.wb;
-      return `<article class="pa-item${it.open ? " open" : ""}" data-i="${i}">
-        <header class="pa-item-head" data-c="toggle"><span class="pa-item-name">${esc(it.name ?? it.src.name)}</span><span class="pa-item-caret">${it.open ? "▾" : "▸"}</span>
-                <span class="pa-item-meta"><label class="pa-item-on" title="缝进去以后是开着还是关着。不想缝这一条，请回到来源里取消选择"><input type="checkbox" data-c="on" ${it.enabled ? "checked" : ""}>缝后开启</label><span class="pa-badges"><span class="pa-chip">${w.constant ? "常驻" : "关键词"}</span><span class="pa-chip">${esc(posName(w.position))}${Number(w.position) === 4 ? ` ${w.depth}` : ""}</span>${warns.length ? `<span class="pa-chip pa-chip-warn">提醒 ${warns.length}</span>` : ""}</span></span></header>
-        <div class="pa-item-body"${it.open ? "" : " hidden"}>
+      const wsub = `${mode === "raw" ? "原样" : "按目标写法"} · ${w.constant ? "常驻" : "关键词"} · ${posName(w.position)}${Number(w.position) === 4 ? ` ${w.depth}` : ""}`;
+      return `<article class="pa-item${it.open ? " open" : ""}${it.enabled ? "" : " pa-item-off"}" data-i="${i}">
+        ${sutureItemHead(i, it.open, it.name ?? it.src.name, esc(wsub), warns.length, it.enabled)}
+        ${accBox(`<div class="pa-item-body">
+          ${warns.length ? `<div class="pa-item-warns">${warns.map((x) => `<p class="pa-warn">${esc(x)}</p>`).join("")}</div>` : ""}
           <label class="pa-field"><span>条目名称</span><input class="pa-input pa-input-s" data-c="name" value="${esc(it.name ?? it.src.name)}"></label>
           <small class="pa-from">来自 ${esc(it.src.from || "")}${w.from ? "，沿用原世界书中的触发和插入设置" : ""}</small>
           <div class="pa-modes" role="radiogroup">${same ? card("raw", "原样缝合", "两边写法相同，无需调整", raw) : card("raw", "原样缝合", "不调整写法", raw) + card("fix", "按目标写法缝合", `按「${d.name}」的写法调整`, plan.content)}</div>
-          ${warns.length ? `<ul class="pa-notes">${warns.map((x) => `<li class="pa-warn">${esc(x)}</li>`).join("")}</ul>` : ""}
           <div class="pa-item-ctl pa-wbset">
             <label class="pa-field"><span>触发</span><select class="pa-select pa-select-s" data-c="constant"><option value="1" ${w.constant ? "selected" : ""}>常驻（一直生效）</option><option value="0" ${w.constant ? "" : "selected"}>按关键词触发</option></select></label>
             ${w.constant ? "" : `<label class="pa-field pa-field-wide"><span>关键词（逗号分隔）</span><input class="pa-input pa-input-s" data-c="keys" value="${esc(w.keys)}"></label>`}
@@ -1648,11 +1906,17 @@ function mountSuture(page, app) {
           </div>
           <details class="pa-body" ${it.bodyOpen ? "open" : ""}><summary>缝合后的完整正文${it.manual != null ? "（已手动修改）" : ""}</summary>
             <textarea class="pa-input pa-text" data-c="content" spellcheck="false">${esc(it.manual ?? it.content)}</textarea></details>
-        </div></article>`;
+        </div>`, it.open, `pa-item-acc-${i}`)}</article>`;
     };
+    const wdetId = accId("tc");
     const body = el(`<div class="pa-review">
-        <div class="pa-target-card"><div><b>位置：世界书「${esc(d.name)}」，${esc(placeText(d, marker))}</b></div>
-          <small>位置决定条目在世界书编辑器中的排列。实际发送顺序由每条的「插入位置」和「顺序」决定，默认与${anchor ? `「${esc(d.prompt(afterId || firstId)?.name || "")}」` : "世界书默认值"}相同。预设条目缝入后默认「常驻」，与在预设中一样一直生效。</small>${sutureEnableTools()}</div>
+        <div class="pa-target-card">
+          <div class="pa-tc-row pa-tc-where">
+            <div class="pa-tc-t"><b>到世界书「${esc(d.name)}」，${esc(placeText(d, marker))}</b></div>
+            <button type="button" class="pa-btn pa-btn-s pa-tc-more" data-g="more" aria-expanded="false" aria-controls="${wdetId}">详情${CARET_SVG}</button>
+          </div>
+          ${accBox(`<div class="pa-tc-det"><small>位置决定条目在世界书编辑器中的排列。实际发送顺序由每条的「插入位置」和「顺序」决定，默认与${anchor ? `「${esc(d.prompt(afterId || firstId)?.name || "")}」` : "世界书默认值"}相同。预设条目缝入后默认「常驻」，与在预设中一样一直生效。</small></div>`, false, wdetId)}
+          ${sutureEnableTools()}</div>
         <div class="pa-items"></div></div>`);
     const box = body.querySelector(".pa-items");
     const paint = () => { box.innerHTML = items.map(renderItem).join(""); };
@@ -1677,13 +1941,10 @@ function mountSuture(page, app) {
       it.bodyOpen = art.querySelector(".pa-body")?.open || void 0;
       repaint(art, renderItem(it, Number(art.dataset.i)));
     });
-    box.addEventListener("click", (e) => {
-      const head = e.target.closest("[data-c=toggle]");
-      if (!head || e.target.closest("input, .pa-item-on")) return;
-      const art = head.closest(".pa-item");
-      const it = items[Number(art.dataset.i)];
-      it.open = !it.open;
-      repaint(art, renderItem(it, Number(art.dataset.i)));
+    bindItemAcc(box, items);
+    body.querySelector("[data-g=more]").addEventListener("click", (e) => {
+      const acc = body.querySelector(`#${wdetId}`);
+      accSet(acc, !acc.classList.contains("open"), e.currentTarget);
     });
     const ok = await sheet({ title: `缝合 ${items.length} 条到世界书「${d.name}」`, body, wide: true, noFocus: true, actions: [{ label: "取消", value: null }, { label: "确认缝合", kind: "primary", value: true }] });
     if (!ok) return;
@@ -1732,7 +1993,6 @@ function mountSuture(page, app) {
   async function undoWorld() {
     const last = st.lastWb;
     if (!last) return;
-    if (!await confirmBox("撤销缝合", `从世界书「${last.name}」删掉刚缝进去的 ${last.uids.length} 条？`, "删除", true)) return;
     try {
       const data = await mods.wi.loadWorldInfo(last.name);
       const gone = new Set(last.uids.map(String));
@@ -1751,11 +2011,11 @@ function mountSuture(page, app) {
     }
   }
   // ---- 1.6.0 搬到新版：来源 = 旧版，目标 = 新版。把旧版里缝进去的条目按原位置搬过去
-  async function migrate() {
-    if (st.srcType !== "preset" || !st.srcPreset) return;
-    const neu = target();
-    if (st.srcPreset === neu.name) return toast("来源和目标是同一个预设：来源选旧版，目标选新版");
-    const old = getDraft(st.srcPreset);
+  async function migrate(oldName, newName) {
+    if (!oldName || !newName) return;
+    if (oldName === newName) return toast("旧版和新版是同一个预设");
+    const neu = getDraft(newName);
+    const old = getDraft(oldName);
     const rec = new Map((old.preset.extensions?.presetAtelier?.stitched || []).map((r) => [r.id, r]));
     const norm = (x) => String(x || "").replace(/\s+/g, "");
     const newIds = new Set(neu.order.map((o) => o.identifier));
@@ -1796,10 +2056,14 @@ function mountSuture(page, app) {
       cands[Number(i)].on = e.target.checked;
       e.target.closest(".pa-crow").classList.toggle("on", e.target.checked);
     });
-    const ok = await sheet({ title: `搬到新版：找到 ${cands.length} 条`, body, wide: true, noFocus: true, actions: [{ label: "取消", value: null }, { label: "下一步：预览", kind: "primary", value: true }] });
+    const ok = await sheet({ title: `搬到新版：找到 ${cands.length} 条`, body, wide: true, noFocus: true, actions: [{ label: "⇄ 互换新旧", value: "swap" }, { label: "取消", value: null }, { label: "下一步：预览", kind: "primary", value: true }] });
+    if (ok === "swap") return migrate(newName, oldName);
     if (!ok) return;
     const pick = cands.filter((c) => c.on);
     if (!pick.length) return toast("没有勾选条目");
+    // 预览写进「到」那一栏的预设：选的新版不是它时，先把目标换成新版
+    if (st.dstType !== "preset") setDstType("preset");
+    if (focusPreset() !== neu.name) { st.marker = null; setFocusPreset(neu.name); }
     await review({
       title: `搬 ${pick.length} 条到「${neu.name}」`,
       // 开关沿用旧版里的状态（旧版保留了几种文风只开一种，搬过去也只开那一种）
@@ -1809,6 +2073,7 @@ function mountSuture(page, app) {
   const off = onDraftChange((name, kind) => {
     if (kind !== "status" && name === focusPreset() && draftViewVisible(page) && st.dstType === "preset") renderDst();
   });
+  const offTk = tkSubscribe(() => { if (draftViewVisible(page)) paintSrcTk(); });
   return {
     toggleLayout() {
       settings().sutureLayout = layout() === "switch" ? "split" : "switch";
@@ -1817,13 +2082,28 @@ function mountSuture(page, app) {
       return layout();
     },
     layout,
+    dstType: () => st.dstType,
+    dstName: () => st.dstType === "world" ? st.dstWorld : null,
+    // 没手动选过布局时，屏宽跨过 760px 跟着换
+    relayout: paintLayout,
+    tkRepaint: () => renderSrc(),
+    // 关面板时清空搜索词，下次打开列表不再按旧词筛
+    clearQuery() {
+      for (const k of Object.keys(sutureQueryMem)) delete sutureQueryMem[k];
+      qOpen.src = qOpen.dst = false;
+      st.srcBody = st.dstBody = false;
+    },
     render() {
+      paintLayout();
       dstPicker.refresh();
       renderSrcPick();
       renderSrc();
       renderDst();
     },
-    destroy: off
+    destroy() {
+      off();
+      offTk();
+    }
   };
 }
 

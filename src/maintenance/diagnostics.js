@@ -5,7 +5,7 @@
 // - 多笔请求时间重叠，同类请求的耗时按时间段的并集算，不把各笔耗时相加。
 // - 拿不到的数据（跨域限制、缓存命中、记录满了）单独标出，不拿别的数字顶替。
 // - 只用浏览器已有的请求记录（Performance API），不为体检重新下载任何东西，不读请求正文。
-var PA_T = globalThis.__paTiming || (globalThis.__paTiming = { evalAt: performance.now(), readyAt: null });
+var PA_T = globalThis.__mcdTiming || (globalThis.__mcdTiming = { evalAt: performance.now(), readyAt: null });
 // 浏览器默认只记 250 条请求，记满后的会丢掉。先看扩展加载前是不是已经记满，再把上限调大
 try {
   if (PA_T.bufFullBefore === void 0) PA_T.bufFullBefore = performance.getEntriesByType("resource").length >= 250;
@@ -220,21 +220,35 @@ function receiveRate(reqs) {
   return bytes > 2 * 1024 * 1024 && busy > 2000 ? bytes / (busy / 1000) : null;
 }
 
-// ---- 这一次打开的测量结果
+// ---- 这一次打开的测量结果（2.15.7 严格按启动完成时间点截断，启动之后才发起的请求单列不画进瀑布图）
+function splitStartupRequests(entries, { readyAt = null, loadEvent = null, domReady = null, evalAt = null } = {}, origin = globalThis.location?.origin) {
+  const startupEnd = readyAt || loadEvent || domReady || evalAt || 0;
+  const cutoff = startupEnd > 0 ? startupEnd : Infinity;
+  const reqs = [];
+  const lateReqs = [];
+  for (const r of entries || []) {
+    const desc = describeRequest(r, origin);
+    if (desc.start <= cutoff) reqs.push(desc);
+    else lateReqs.push(desc);
+  }
+  return { startupEnd: startupEnd > 0 ? startupEnd : null, reqs, lateReqs };
+}
 function loadWindow() {
   const nav = performance.getEntriesByType("navigation")[0];
+  const domReady = nav ? nav.domContentLoadedEventEnd || null : null;
+  const loadEvent = nav ? nav.loadEventEnd || null : null;
   const readyAt = PA_T.readyAt;
   const all = performance.getEntriesByType("resource");
-  // 「打开过程」：启动完成后 1.5 秒内开始的请求也算（启动完成前发出、稍后才开始的扩展请求）；之后自己点出来的不算
-  const cutoff = readyAt ? readyAt + 1500 : Infinity;
-  const reqs = all.filter((r) => r.startTime <= cutoff).map((r) => describeRequest(r));
+  const { startupEnd, reqs, lateReqs } = splitStartupRequests(all, { readyAt, loadEvent, domReady, evalAt: PA_T.evalAt });
   return {
-    domReady: nav ? nav.domContentLoadedEventEnd || null : null,
-    loadEvent: nav ? nav.loadEventEnd || null : null,
+    domReady,
+    loadEvent,
     readyAt,
+    startupEnd,
     readySource: PA_T.readySource || "unknown",
     evalAt: PA_T.evalAt,
     reqs,
+    lateReqs,
     bufferFull: !!(PA_T.bufFullBefore || PA_T.bufFullLater),
     navType: nav?.type || null
   };
@@ -247,6 +261,7 @@ function measureLoad() {
   const big = known.slice().sort((a, b) => b.transfer - a.transfer)[0];
   const settingsRate = big && big.recv > 500 && big.transfer > 512 * 1024 ? big.transfer / (big.recv / 1000) : null;
   const rate = receiveRate(w.reqs);
+  const endMark = w.readyAt || w.startupEnd;
   return {
     ...w,
     settingsCount: settings.length,
@@ -255,9 +270,9 @@ function measureLoad() {
     settingsDecoded: known.length ? Math.max(...known.map((r) => r.decoded)) : 0,
     rate: settingsRate || rate,
     rateSource: settingsRate ? "settings" : rate ? "all" : null,
-    saveDuringLoad: w.readyAt ? w.reqs.some((r) => r.cat === "settingsSave" && r.start < w.readyAt) : false,
-    // 启动完成之后才结束的请求：后台剩余加载
-    background: w.readyAt ? w.reqs.filter((r) => r.end > w.readyAt) : []
+    saveDuringLoad: endMark ? w.reqs.some((r) => r.cat === "settingsSave" && r.start < endMark) : false,
+    // 启动前发出、启动完成之后才结束的请求：后台剩余加载
+    background: endMark ? w.reqs.filter((r) => r.end > endMark) : []
   };
 }
 
@@ -314,7 +329,7 @@ function buildDiagReport({ version, kind, measure, presets, extData, charCount, 
   const os = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && globalThis.navigator?.maxTouchPoints > 1) ? "iOS/iPadOS" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : "其他";
   const round = (x) => x == null ? null : Math.round(x);
   return {
-    format: "burnt-chicken-wings-diagnostics/1",
+    format: "mcdonalds-diagnostics/1",
     createdAt: new Date().toISOString(),
     extension: { version, kind },
     environment: { browser, os, secureContext: !!globalThis.isSecureContext, serviceWorkerControlled: !!globalThis.navigator?.serviceWorker?.controller, navigationType: measure.navType },

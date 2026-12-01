@@ -9,7 +9,7 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasT
 const errs = []; page.on("pageerror", (e) => errs.push(e.message));
 await page.route("**/api/secrets/rotate", (r) => r.fulfill({ status: 404, body: "" }));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
 const fail = [];
 const check = (ok, msg) => { console.log(ok ? "✓" : "✗", msg); if (!ok) fail.push(msg); };
 const P = (id, name, content) => ({ identifier: id, name, content, role: "system", system_prompt: false, marker: false, injection_position: 0, injection_depth: 4, injection_order: 100 });
@@ -22,7 +22,7 @@ await page.evaluate(async (F) => {
   window.__active = () => sec.secret_state.api_key_custom.find((x) => x.active)?.id;
   window.__secrets = () => sec.secret_state.api_key_custom;
   const ctx = window.SillyTavern.getContext();
-  ctx.extensionSettings.presetAtelier = { sites: [{ id: "hs", name: "火山", source: "custom", url: "https://ark.example/api/v3", secretId: "k-hs", model: "ds-flash", models: ["ds-flash", "doubao-pro"] }] };
+  ctx.extensionSettings.mcdonalds = { sutureLayout: "split", sites: [{ id: "hs", name: "火山", source: "custom", url: "https://ark.example/api/v3", secretId: "k-hs", model: "ds-flash", models: ["ds-flash", "doubao-pro"] }] };
   ctx.getChatCompletionModel = () => window.__mock.live.custom_model;
   window.__sent = [];
   ctx.ChatCompletionService = {
@@ -35,7 +35,7 @@ await page.evaluate(async (F) => {
       return { content: text };
     }
   };
-  window.__presetAtelier.open("aux");
+  window.__mcdonalds.open("aux");
 }, F);
 await page.waitForTimeout(400);
 const sub = await page.evaluate(() => [...document.querySelectorAll(".pa-subnav [data-tab]")].map((b) => `${b.dataset.tab}:${b.textContent}:${b.getAttribute("aria-selected")}`));
@@ -43,7 +43,7 @@ check(sub.join(",") === "conn:主 API:false,aux:副 API:true", "连接页分主 
 const useRow = (u) => page.locator(`.pa-aux-row[data-use="${u}"]`);
 check(/跟随主 API/.test(await useRow("suture").textContent()) && await page.locator(".pa-aux .pa-empty").isVisible(), "默认跟随主 API，还没有渠道");
 check(await page.locator('.pa-aux [data-whynote="aux"]').isHidden(), "说明收在 ⓘ 里");
-const aux = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.aux);
+const aux = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.aux);
 const top = ".pa-sheet-mask:not(.pa-out)";
 // 从主 API 的站点添加
 await page.click('.pa-aux [data-a="add"]');
@@ -67,9 +67,9 @@ await page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "保存" }).cl
 await page.waitForTimeout(500);
 a1 = await aux();
 const sf = a1.channels[1];
-const st1 = await page.evaluate(() => ({ list: window.__secrets().map((x) => [x.id, x.label || "", x.active]), sites: window.SillyTavern.getContext().extensionSettings.presetAtelier.sites.length }));
+const st1 = await page.evaluate(() => ({ list: window.__secrets().map((x) => [x.id, x.label || "", x.active]), sites: window.SillyTavern.getContext().extensionSettings.mcdonalds.sites.length }));
 check(sf?.name === "硅基流动" && sf.url === "https://api.sf.example/v1" && sf.model === "Qwen/Qwen3-8B" && !!sf.secretId && !sf.site, "新建渠道存下网址、模型和密钥库编号：" + JSON.stringify(sf));
-check(st1.sites === 1 && st1.list.some(([id, l]) => id === sf.secretId && /焦香鸡翅副 API · 硅基流动/.test(l)) && await page.evaluate(() => window.__active()) === "k-main", "密钥存进酒馆密钥库，主 API 的站点列表和使用中的密钥不变");
+check(st1.sites === 1 && st1.list.some(([id, l]) => id === sf.secretId && /麦当劳副 API · 硅基流动/.test(l)) && await page.evaluate(() => window.__active()) === "k-main", "密钥存进酒馆密钥库，主 API 的站点列表和使用中的密钥不变");
 const names = await page.evaluate(() => [...document.querySelectorAll(".pa-aux-ch .pa-aux-k b")].map((b) => b.textContent));
 check(names.join(",") === "火山,硅基流动", "渠道列表：" + names.join(","));
 // 用途选渠道
@@ -97,7 +97,7 @@ const t2 = await page.evaluate(() => ({ sent: window.__sent.at(-1), active: wind
 check(t2.sent.payload.custom_url === "https://api.sf.example/v1" && t2.sent.payload.model === "Qwen/Qwen3-8B" && t2.sent.active === sf.secretId && t2.active === "k-main", "只在副 API 用的渠道：用自己的网址、模型和密钥，发完换回");
 await page.screenshot({ path: "test/shots/aux-channels.png" });
 // 缝合页：选条目后底栏出现「AI 推荐」
-await page.evaluate(() => window.__presetAtelier.open("suture"));
+await page.evaluate(() => window.__mcdonalds.open("suture"));
 await page.waitForTimeout(400);
 await choose(page, ".pa-dst-picker .pa-namebtn", "【众生相】Claude-Lite-v1.8");
 await choose(page, ".pa-src-name", "文风来源");
@@ -160,7 +160,7 @@ await page.screenshot({ path: "test/shots/aux-suture-runs.png" });
 await page.click('.pa-aip-runs [data-r="0"]');
 c2 = await cards();
 check(await tabs() === "*第 1 次,第 2 次" && c2[0]["位置"] === "「文风设定」组内，「✒️意识流」之后" && await page.evaluate(() => window.__sent.length) === nA + 1, "点「第 1 次」切回第一次的结果，不再发请求");
-const kept = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("presetAtelier:aiplace") || "{}")).map((b) => b.runs.length));
+const kept = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("mcdonalds:aiplace") || "{}")).map((b) => b.runs.length));
 check(kept.join() === "2", "记录存在本浏览器：" + kept.join());
 await page.evaluate(() => { window.__reply = window.__reply1; });
 // 同一批条目再打开：直接显示上次的结果，不再发请求
@@ -216,7 +216,7 @@ check(/不是有效的 JSON/.test(await page.locator(".pa-aip-res .pa-warn").tex
 await page.screenshot({ path: "test/shots/aux-suture-error.png" });
 await page.click(".pa-sheet-mask:not(.pa-out) .pa-sheet-x");
 // 改回跟随主 API：照主 API 发，不换密钥
-await page.evaluate(() => { delete window.SillyTavern.getContext().extensionSettings.presetAtelier.aux.use.suture; window.__reply = JSON.stringify({ places: [{ type: "top", reason: "放最前" }] }); });
+await page.evaluate(() => { delete window.SillyTavern.getContext().extensionSettings.mcdonalds.aux.use.suture; window.__reply = JSON.stringify({ places: [{ type: "top", reason: "放最前" }] }); });
 await page.waitForTimeout(300);
 await aiBtn.click();
 await page.waitForSelector(".pa-aip-grp");
@@ -226,17 +226,24 @@ await page.screenshot({ path: "test/shots/aux-suture.png" });
 await page.click(`${top} .pa-sheet-x`);
 await page.waitForTimeout(300);
 // 删除只在副 API 用的渠道：用它的用途改回跟随主 API，密钥从密钥库删掉
-await page.evaluate(() => window.__presetAtelier.open("aux"));
+await page.evaluate(() => window.__mcdonalds.open("aux"));
 await page.waitForTimeout(300);
 await chRow(sf.id).locator('[data-a="edit"]').click();
 await page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "删除" }).click();
 await page.waitForTimeout(300);
-await page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "删除" }).click();
+// 2.12.16 确认框叠在渠道编辑窗上面：先点「取消」，编辑窗还在
+const lastSheet = () => page.locator(".pa-sheet-mask:not(.pa-out)").last();
+await lastSheet().locator(".pa-sheet-actions .pa-btn", { hasText: "取消" }).click();
+await page.waitForTimeout(300);
+check(await page.locator(".pa-sheet-mask:not(.pa-out)").count() === 1 && (await lastSheet().locator(".pa-sheet-head").innerText()).includes("编辑"), "删除确认框点取消：渠道编辑窗还在");
+await lastSheet().locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }).click();
+await page.waitForTimeout(300);
+await lastSheet().locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }).click();
 await page.waitForTimeout(500);
 const del = await aux();
 check(del.channels.length === 1 && !del.use.review && !(await page.evaluate((id) => window.__secrets().some((x) => x.id === id), sf.secretId)), "删除渠道：用途改回跟随主 API，密钥从密钥库删掉");
 // 2.11.23 的设置（aux[用途] = { siteId, model }）换成渠道
-await page.evaluate(() => { window.SillyTavern.getContext().extensionSettings.presetAtelier.aux = { review: { siteId: "hs", model: "ds-flash" } }; window.__presetAtelier.open("conn"); window.__presetAtelier.open("aux"); });
+await page.evaluate(() => { window.SillyTavern.getContext().extensionSettings.mcdonalds.aux = { review: { siteId: "hs", model: "ds-flash" } }; window.__mcdonalds.open("conn"); window.__mcdonalds.open("aux"); });
 await page.waitForTimeout(300);
 const mig = await aux();
 check(mig.channels.length === 1 && mig.channels[0].site === "hs" && mig.channels[0].model === "ds-flash" && mig.use.review === mig.channels[0].id && !mig.review && /ds-flash/.test(await useRow("review").textContent()), "2.11.23 的设置换成渠道：" + JSON.stringify(mig));

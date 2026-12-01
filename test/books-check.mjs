@@ -1,7 +1,8 @@
-// 2.9.19 预设 → 世界书（按角色卡绑定）、正则。用法同 clean-check.mjs
+// 2.12.0 预设 → 世界书（按角色卡绑定）、正则。用法同 clean-check.mjs
 import { chromium } from "playwright";
 import assert from "node:assert";
-const S = new URL("./shots/", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+const S = fileURLToPath(new URL("./shots/", import.meta.url));
 const exe = process.env.PW_CHROME || undefined;
 const browser = await chromium.launch({ executablePath: exe });
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
@@ -9,7 +10,7 @@ const page = await ctx.newPage();
 const errs = [];
 page.on("pageerror", (e) => errs.push(e.message));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
 await page.evaluate(async () => {
   const wi = await import("/test/site/scripts/world-info.js");
   wi.world_names.push("林遥的世界", "城市设定", "沈岸's Lorebook", "通用文风");
@@ -40,11 +41,11 @@ await page.evaluate(async () => {
   c.writeExtensionField = async (id, k, v) => { window.__wef = [id, k, structuredClone(v)]; c.characters[Number(id)].data.extensions[k] = v; };
   c.reloadCurrentChat = async () => { window.__reloaded = (window.__reloaded || 0) + 1; };
 });
-await page.evaluate(() => window.__presetAtelier.open("preset"));
+await page.evaluate(() => window.__mcdonalds.open("preset"));
 await page.waitForTimeout(300);
 // 样式表完整：文本里每个顶层块浏览器都认得（多出的文字、合并冲突留下的标记会让紧跟的那条规则失效）
 const css = await page.evaluate(() => {
-  const el = document.getElementById("pa-style");
+  const el = document.getElementById("mcd-style");
   const text = el.textContent.replace(/\/\*[\s\S]*?\*\//g, "");
   let depth = 0, blocks = 0;
   for (const ch of text) { if (ch === "{") { if (depth === 0) blocks++; depth++; } else if (ch === "}") depth--; }
@@ -63,10 +64,10 @@ assert.match(t, /林遥的世界[\s\S]*角色卡自带/, "识别出角色卡自�
 assert.ok(await page.$eval('.pa-bk-row[data-book="林遥的世界"] [data-b=toggle]', (x) => x.checked), "角色卡世界书默认开着");
 assert.match(await secText("all"), /示例世界书/, "全局开着的列在「所有角色」");
 await page.click('.pa-bk-sec[data-sec="all"] > .pa-ghead');
-await page.waitForTimeout(150);
+await page.waitForTimeout(450); // 2.15.0 收起先播高度动画（≤300ms）再重画
 assert.ok(await page.$eval('.pa-bk-sec[data-sec="all"]', (x) => x.classList.contains("pa-collapsed")), "世界书的段可折叠");
 await page.click('.pa-bk-sec[data-sec="all"] > .pa-ghead');
-await page.waitForTimeout(150);
+await page.waitForTimeout(450);
 assert.match(await page.$eval(".pa-char-picker .pa-namebtn", (x) => x.innerText), /林遥/);
 await page.screenshot({ path: S + "books-list.png" });
 // 打开「城市设定」：只给林遥
@@ -112,7 +113,7 @@ await page.click('[data-sec="other"] .pa-bk-row[data-book="城市设定"] .pa-sw
 await page.waitForTimeout(200);
 assert.match(await secText("char"), /城市设定/, "再开又挂回角色名下");
 // 条目页
-await page.click('[data-sec="char"] .pa-bk-row[data-book="城市设定"] [data-b=peek]');
+await page.click('[data-sec="char"] .pa-bk-row[data-book="城市设定"] .pa-name');
 await page.waitForSelector(".pa-wbe-row");
 assert.ok(await page.$eval(".pa-bk-list", (x) => x.offsetParent === null), "手机上条目页盖住列表");
 t = await page.$eval(".pa-bk-detail", (x) => x.innerText);
@@ -139,7 +140,8 @@ await page.click('.pa-wbe-row[data-uid="0"]');
 await page.waitForSelector(".pa-sheet-wbentry");
 await page.fill('.pa-sheet-wbentry [data-w=content]', "常年起雾的港口城市，码头在西边。");
 // 2.12.11 关键词占满触发下面一行，自动换行、高度跟着内容
-const trigRow = await page.$eval(".pa-wb-trig", (r) => { const a = r.querySelector("[data-w=constant]").getBoundingClientRect(), b = r.querySelector("[data-w=key]").getBoundingClientRect(), w = r.getBoundingClientRect(); return b.top > a.bottom && b.width > w.width - 4; });
+// 2.14.0 新表单：触发、顺序一行，关键词在下面占满一行
+const trigRow = await page.$eval(".pa-wb-meta-card", (r) => { const a = r.querySelector("[data-w=constant]").getBoundingClientRect(), b = r.querySelector("[data-w=key]").getBoundingClientRect(), w = r.querySelector(".pa-wb-row2").getBoundingClientRect(); return b.top > a.bottom && b.width > w.width - 4; });
 assert.ok(trigRow, "关键词在触发下面，占满一行");
 await page.fill('.pa-sheet-wbentry [data-w=key]', "雾港，港口, 码头, 一个很长很长的关键词用来看能不能全部显示出来, 另一个很长的关键词, 第三个很长的关键词");
 await page.waitForTimeout(150);
@@ -168,8 +170,9 @@ await page.waitForTimeout(200);
 const g = await page.evaluate(async () => { const wi = await import("/test/site/scripts/world-info.js"); return { sel: [...wi.selected_world_info], lore: wi.world_info.charLore }; });
 assert.ok(g.sel.includes("城市设定"), "加进全局世界书");
 assert.deepStrictEqual(g.lore, [], "改成全局后不再留在角色附加世界书里");
-// 改世界书名称：全局列表跟着改，旧的删掉
-await page.click('.pa-bk-dhead [data-e="rename"].pa-bk-rename');
+// 改世界书名称：收进顶栏 ⋯ 菜单；全局列表跟着改，旧的删掉
+await page.click('.pa-bk-dhead [data-e="bookmenu"]');
+await page.locator('.pa-sheet-mask:not(.pa-out) .pa-pick-item', { hasText: '重命名世界书' }).click();
 await page.waitForSelector(".pa-bk-dname .pa-inline-input");
 await page.waitForTimeout(100);
 const sel = await page.$eval(".pa-bk-dname .pa-inline-input", (x) => [x.selectionStart, x.selectionEnd, x.value.length]);
@@ -196,16 +199,18 @@ const rows = await page.$$eval(".pa-bk-row", (rs) => rs.map((r) => r.dataset.boo
 assert.deepStrictEqual(rows, ["通用文风"], "按名称搜世界书");
 await page.click('[data-b="searchclose"]');
 // 改角色卡自带那本的名字：角色卡跟着改
-await page.click('[data-sec="char"] .pa-bk-row[data-book="林遥的世界"] [data-b=peek]');
+await page.click('[data-sec="char"] .pa-bk-row[data-book="林遥的世界"] .pa-name');
 await page.waitForSelector(".pa-wbe-row");
-await page.click(".pa-bk-dname");
+await page.click('.pa-bk-dhead [data-e="bookmenu"]');
+await page.locator('.pa-sheet-mask:not(.pa-out) .pa-pick-item', { hasText: '重命名世界书' }).click();
 await page.waitForSelector(".pa-bk-dname .pa-inline-input");
 await page.fill(".pa-bk-dname .pa-inline-input", "林遥的过去");
 await page.keyboard.press("Enter");
 await page.waitForTimeout(600);
 assert.strictEqual(await page.evaluate(() => window.SillyTavern.getContext().characters[0].data.extensions.world), "林遥的过去", "角色卡自带的链接跟着改");
 assert.match(await secText("char"), /林遥的过去[\s\S]*角色卡自带/);
-await page.click(".pa-bk-dname");
+await page.click('.pa-bk-dhead [data-e="bookmenu"]');
+await page.locator('.pa-sheet-mask:not(.pa-out) .pa-pick-item', { hasText: '重命名世界书' }).click();
 await page.waitForSelector(".pa-bk-dname .pa-inline-input");
 await page.fill(".pa-bk-dname .pa-inline-input", "通用文风");
 await page.keyboard.press("Enter");
@@ -224,17 +229,17 @@ t = await page.$eval('.pa-rx-sec[data-kind="preset"]', (x) => x.innerText);
 assert.match(t, /必选\s*2\/2[\s\S]*MoM必选-清除多余内容[\s\S]*美化\s*0\/1[\s\S]*默认分组\s*1\/1[\s\S]*单独一条/, "按柏宝箱分组列出");
 assert.ok(await page.$eval('.pa-rx-grp[data-fk$="::gB"]', (x) => x.classList.contains("pa-collapsed")), "柏宝箱里收起的分组默认收起");
 await page.click('.pa-rx-grp[data-fk$="::gA"] .pa-rx-ghead');
-await page.waitForTimeout(150);
+await page.waitForTimeout(450); // 2.15.0 收起先播高度动画再重画
 assert.ok(await page.$eval('.pa-rx-grp[data-fk$="::gA"]', (x) => x.classList.contains("pa-collapsed")), "点组名收起分组");
 await page.click('.pa-rx-sec[data-kind="preset"] > .pa-ghead');
-await page.waitForTimeout(150);
+await page.waitForTimeout(450);
 assert.ok(await page.$eval('.pa-rx-sec[data-kind="preset"]', (x) => x.classList.contains("pa-collapsed")), "点段头收起整段");
 await page.click('.pa-subnav [data-tab="books"]');
 await page.click('.pa-subnav [data-tab="rx"]');
 await page.waitForTimeout(200);
 assert.ok(await page.$eval('.pa-rx-sec[data-kind="preset"]', (x) => x.classList.contains("pa-collapsed")), "记住折叠状态");
 await page.click('.pa-rx-sec[data-kind="preset"] > .pa-ghead');
-await page.waitForTimeout(150);
+await page.waitForTimeout(450);
 await page.click('.pa-rx-row[data-kind="global"] .pa-switch');
 await page.waitForTimeout(200);
 assert.strictEqual(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.regex[0].disabled), true, "全局正则开关写回");
@@ -252,7 +257,7 @@ const allowed = await page.evaluate(() => ({ list: window.SillyTavern.getContext
 assert.deepStrictEqual(allowed.list, [allowed.name], "允许预设正则");
 assert.ok(!await page.$('[data-r="allow"]'), "允许后不再提示");
 // 编辑角色卡的正则：查找原样显示；坏的正则不让存，错误写在框下面
-await page.click('.pa-rx-row[data-kind="char"] [data-r=peek]');
+await page.click('.pa-rx-row[data-kind="char"] .pa-name');
 await page.waitForSelector(".pa-sheet-rxedit");
 assert.match(await page.$eval('.pa-sheet-rxedit [data-x="find"]', (x) => x.value), /<状态>/, "查找原样放进编辑框");
 await page.fill('.pa-sheet-rxedit [data-x="find"]', "/(未闭合/g");
@@ -273,7 +278,7 @@ assert.deepStrictEqual(wef2[2][0].placement, [1, 2], "作用于写回");
 assert.strictEqual(wef2[2][0].id, "r1", "保留原编号");
 assert.match(await page.$eval(".pa-rx-list", (x) => x.innerText), /林遥状态栏·新/);
 // 编辑全局正则
-await page.click('.pa-rx-row[data-kind="global"] [data-r=peek]');
+await page.click('.pa-rx-row[data-kind="global"] .pa-name');
 await page.waitForSelector(".pa-sheet-rxedit");
 await page.fill('.pa-sheet-rxedit [data-x="replace"]', "\\n");
 await page.uncheck('.pa-sheet-rxedit [data-place="2"]');
@@ -288,14 +293,14 @@ const g0 = await page.evaluate(() => window.SillyTavern.getContext().extensionSe
 assert.strictEqual(g0.replaceString, "\\n");
 assert.strictEqual(g0.markdownOnly, true, "全局正则改动写回酒馆设置");
 // 编辑预设的正则：走预设的自动保存
-await page.click('.pa-rx-row[data-kind="preset"][data-i="3"] [data-r=peek]');
+await page.click('.pa-rx-row[data-kind="preset"][data-i="3"] .pa-name');
 await page.waitForSelector(".pa-sheet-rxedit");
 await page.fill('.pa-sheet-rxedit [data-x="name"]', "单独一条·改");
 await page.click(".pa-sheet-rxedit .pa-btn-primary");
 await page.waitForTimeout(900);
 assert.strictEqual(await page.evaluate(() => window.__mock.live.extensions.regex_scripts[3].scriptName), "单独一条·改", "预设正则改名后自动保存");
 // 删除全局正则
-await page.click('.pa-rx-row[data-kind="global"] [data-r=peek]');
+await page.click('.pa-rx-row[data-kind="global"] .pa-name');
 await page.waitForSelector(".pa-sheet-rxedit");
 await page.click(".pa-sheet-rxedit .pa-btn-danger-soft");
 await page.waitForSelector(".pa-sheet-center");
@@ -308,7 +313,7 @@ await page.waitForTimeout(300);
 assert.strictEqual(await page.evaluate(() => window.__reloaded), 1, "改过显示美化的正则，关面板时重新载入一次聊天");
 // 宽屏：列表和条目并排
 await page.setViewportSize({ width: 1280, height: 820 });
-await page.evaluate(() => window.__presetAtelier.open("preset"));
+await page.evaluate(() => window.__mcdonalds.open("preset"));
 await page.click('.pa-subnav [data-tab="books"]');
 await page.waitForTimeout(600);
 assert.ok(await page.$eval(".pa-bk-list", (x) => x.offsetParent !== null) && await page.$eval(".pa-bk-detail", (x) => !x.hidden), "宽屏并排，自动打开一本");

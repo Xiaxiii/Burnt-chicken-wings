@@ -7,14 +7,14 @@ const page = await browser.newPage({ viewport: { width: 834, height: 1000 }, has
 const errs = [];
 page.on("pageerror", (e) => errs.push(e.message));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
 const ok = (m) => console.log("✓", m);
 const st = () => page.evaluate(() => {
-  const s = window.SillyTavern.getContext().extensionSettings.presetAtelier;
-  return { theme: s.theme, follow: s.followSystem, light: s.themeLight, applied: document.getElementById("pa-root").dataset.theme, checked: document.querySelector("[data-follow-system]")?.checked, pressed: document.querySelector('.pa-theme[aria-pressed="true"]')?.dataset.themeId, note: !!document.querySelector(".pa-look-note") };
+  const s = window.SillyTavern.getContext().extensionSettings.mcdonalds;
+  return { theme: s.theme, follow: s.followSystem, light: s.themeLight, applied: document.getElementById("mcd-root").dataset.theme, checked: document.querySelector("[data-follow-system]")?.checked, pressed: document.querySelector('.pa-theme[aria-pressed="true"]')?.dataset.themeId, note: !!document.querySelector(".pa-look-note") };
 });
 
-await page.evaluate(() => { window.SillyTavern.getContext().extensionSettings.presetAtelier = { theme: "system", themeLight: "taro", moreTab: "look" }; window.__presetAtelier.open("more"); });
+await page.evaluate(() => { window.SillyTavern.getContext().extensionSettings.mcdonalds = { theme: "system", themeLight: "taro", moreTab: "look" }; window.__mcdonalds.open("more"); });
 await page.waitForTimeout(400);
 let s = await st();
 assert.deepEqual([s.theme, s.follow, s.light, s.applied, s.checked, s.pressed, s.note], ["taro", true, undefined, "taro", true, "taro", true]);
@@ -40,10 +40,10 @@ await page.emulateMedia({ colorScheme: "light" }); await page.waitForTimeout(300
 assert.equal((await st()).applied, "bean");
 ok("开关打开时换配色：浅色用新选的，深色仍是夜雾");
 
-// 2.9.14 去掉「墨」：选过墨的换成夜雾；「素」跟随系统时深色也用夜雾
-await page.evaluate(() => { window.__presetAtelier.destroy(); });
-await page.reload(); await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
-await page.evaluate(() => { window.SillyTavern.getContext().extensionSettings.presetAtelier = { theme: "mo", ui271: true, moreTab: "look" }; window.__presetAtelier.open("more"); });
+// 2.11.17 去掉「墨」：选过墨的换成夜雾；「素」跟随系统时深色也用夜雾
+await page.evaluate(() => { window.__mcdonalds.destroy(); });
+await page.reload(); await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+await page.evaluate(() => { window.SillyTavern.getContext().extensionSettings.mcdonalds = { theme: "mo", ui271: true, moreTab: "look" }; window.__mcdonalds.open("more"); });
 await page.waitForTimeout(400);
 s = await st();
 assert.deepEqual([s.theme, s.applied, s.pressed], ["night", "night", "night"]);

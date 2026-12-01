@@ -11,13 +11,14 @@ page.on("pageerror", (e) => errs.push(e.message));
 const ok = (m) => console.log("✓", m);
 try {
   await page.goto("http://127.0.0.1:8765/test/site/index.html");
-  await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+  await page.evaluate(() => { window.SillyTavern.getContext().extensionSettings.mcdonalds.sutureLayout = "split"; }); // 2.12.16 窄屏缝合默认切换；这里测缝合流程，固定为分栏
   const T = "【众生相】Claude-Lite-v1.8";
   await page.evaluate((T) => {
     const m = window.__mock;
     m.names.push("众生相副本");
     m.presets.push(structuredClone(m.presets[m.names.indexOf(T)]));
-    window.__presetAtelier.open("suture");
+    window.__mcdonalds.open("suture");
   }, T);
   await page.waitForTimeout(400);
   await choose(page, ".pa-dst-picker .pa-namebtn", T);
@@ -35,7 +36,7 @@ try {
         const sec = [...document.querySelectorAll(`${list} .pa-group`)].filter((s) => !s.matches(".pa-has-at, .pa-after-at")).at(-1);
         (sec.querySelector(".pa-caret") || sec.querySelector(".pa-gname")).click();
       }, list);
-      await page.waitForTimeout(120);
+      await page.waitForTimeout(400); // 2.15.0 收起先播高度动画（≤260ms）再重画
     }
   };
   const keep = (list) => page.evaluate((list) => { window.__keep = document.querySelector(`${list} .pa-row`); }, list);
@@ -54,11 +55,12 @@ try {
     if (!(await c.count())) break;
     await c.click();
   }
+  await page.waitForTimeout(400); // 2.15.0 等展开动画播完
   const dstSteps = [
     ["组里的一条", ".pa-dst-list .pa-group .pa-row >> nth=5"],
     ["组头（放在组后）", ".pa-dst-list .pa-group >> nth=2 >> .pa-gname"],
     ["组内最前", ".pa-dst-list .pa-slot-in >> nth=1"],
-    ["最前面", '.pa-dst-list .pa-slot[data-act="top"]'],
+    ["最前面", '.pa-dst-list [data-act="top"]:visible'],
     ["另一组的最后一条", ".pa-dst-list .pa-group .pa-row >> nth=-1"],
     ["组外的一条", ".pa-dst-list .pa-loose .pa-row"],
     ["再点组内最前", ".pa-dst-list .pa-slot-in >> nth=0"]
@@ -77,6 +79,7 @@ try {
 
   // 来源：展开两组，点选几条、整组选择、再取消
   for (let k = 0; k < 2; k++) await page.locator(".pa-src-list .pa-group.pa-collapsed .pa-gname").first().click();
+  await page.waitForTimeout(400); // 2.15.0 等展开动画播完
   const srcSteps = [
     ["点选一条", ".pa-src-list .pa-group .pa-row >> nth=1 >> .pa-name"],
     ["再点选一条", ".pa-src-list .pa-group .pa-row >> nth=3 >> .pa-name"],
@@ -116,7 +119,7 @@ try {
   await page.waitForTimeout(80);
   assert.ok(await kept(), "世界书目标没有整个重画");
   assert.equal(await page.locator(".pa-dst-list .pa-insert-mark").count(), 1);
-  await page.locator('.pa-dst-list .pa-slot[data-act="top"]').click();
+  await page.locator('.pa-dst-list [data-act="top"]:visible').click();
   await page.waitForTimeout(80);
   assert.equal(await page.locator(".pa-dst-list .pa-insert-mark").count(), 1);
   assert.ok(await page.locator(".pa-dst-list .pa-row").first().isVisible());

@@ -1,8 +1,8 @@
-// 2.9.19 按角色卡绑定世界书、切换正则。
+// 2.12.0 按角色卡绑定世界书、切换正则。
 // 绑给角色的世界书写进酒馆自己的「角色附加世界书」（world_info.charLore，按头像文件名对应角色）：
 // 只在和这个角色聊天时生效，换角色时酒馆自动换，不影响别的角色，也不依赖本扩展常驻。
 // 角色卡自带的那本（data.extensions.world）酒馆总是读入；在这里关掉时，生成前从角色世界书里去掉它（WORLDINFO_ENTRIES_LOADED），角色卡不改。
-// 2.9.19 开着的才挂在角色名下，关掉就回到「其他世界书」；2.9.19–2.9.19 记的「关着也列在角色下」（bookKeep）不再使用，启动时清掉。
+// 2.12.2 开着的才挂在角色名下，关掉就回到「其他世界书」；2.12.0–2.12.1 记的「关着也列在角色下」（bookKeep）不再使用，启动时清掉。
 var charFileBase = (a) => String(a || "").replace(/\.[^.]+$/, "");
 function charInfo(ch, chid) {
   return ch?.avatar ? { chid, ch, avatar: ch.avatar, key: charFileBase(ch.avatar), name: String(ch.name || charFileBase(ch.avatar)) } : null;
@@ -187,7 +187,7 @@ function dropOwnBookEntries(lore) {
 }
 function bindCharBooks(on, et2) {
   dropKeptBooks();
-  if (et2?.WORLDINFO_ENTRIES_LOADED) on(et2.WORLDINFO_ENTRIES_LOADED, (lore) => { try { dropOwnBookEntries(lore); } catch (e) { console.warn("[焦香鸡翅] 跳过角色卡世界书失败", e); } });
+  if (et2?.WORLDINFO_ENTRIES_LOADED) on(et2.WORLDINFO_ENTRIES_LOADED, (lore) => { try { dropOwnBookEntries(lore); } catch (e) { console.warn("[麦当劳] 跳过角色卡世界书失败", e); } });
 }
 
 // ---- 正则：全局、角色卡、预设三处，开关写回各自的地方
@@ -231,7 +231,7 @@ function noteRegexDisplay(rule) {
 async function flushChatReload() {
   if (!pendingChatReload) return;
   pendingChatReload = false;
-  try { await ctx().reloadCurrentChat?.(); } catch (e) { console.warn("[焦香鸡翅] 重新载入聊天失败", e); }
+  try { await ctx().reloadCurrentChat?.(); } catch (e) { console.warn("[麦当劳] 重新载入聊天失败", e); }
 }
 function setGlobalRegexOn(i, on) {
   const rule = globalRegexList()[i];
@@ -259,7 +259,7 @@ async function setCharRegexOn(ci, i, on) {
   noteRegexDisplay(rule);
 }
 
-// 2.9.19 世界书改名。照酒馆自己的改名做：先存一份新名字的，把用到旧名字的地方都改过去，再删掉旧的。
+// 2.12.3 世界书改名。照酒馆自己的改名做：先存一份新名字的，把用到旧名字的地方都改过去，再删掉旧的。
 // 用到的地方：全局列表、各角色的附加世界书、当前聊天、人设、角色卡自带。先改链接再删旧文件：
 // 酒馆删世界书时，正在打开的角色卡若还指着旧名字，会把它清空并保存角色卡
 var BAD_BOOK_NAME = /[\\/:*?"<>|]/;
@@ -314,7 +314,7 @@ async function renameWorldbook(oldName, newName) {
   return { failed };
 }
 
-// 2.9.19 改、删正则。全局写回酒馆设置；角色卡写回角色卡。原对象原地更新：酒馆正则面板的每一行拿着同一个对象
+// 2.12.4 改、删正则。全局写回酒馆设置；角色卡写回角色卡。原对象原地更新：酒馆正则面板的每一行拿着同一个对象
 function regexFromText(text) {
   // 与酒馆的 regexFromString 一致：/内容/标志 或直接写内容
   const s = String(text || "");
@@ -349,6 +349,44 @@ function deleteGlobalRegex(i) {
   ctx().saveSettingsDebounced();
   syncNativeRegexRow("#saved_regex_scripts", rule, { remove: true });
   noteRegexDisplay(rule);
+  refreshNativeRegex();
+}
+// 2.12.20 新建、复制、删除正则后，宿主有正则列表的刷新函数或事件时顺手触发，酒馆自己的正则抽屉不用重开就看到
+function refreshNativeRegex() {
+  try {
+    const c = ctx();
+    const fn = [c.reloadRegexScripts, c.loadRegexScripts, window.loadRegexScripts].find((f) => typeof f === "function");
+    if (fn) return void fn();
+    const ev = c.eventTypes || c.event_types || {};
+    const key = Object.keys(ev).find((k) => /^REGEX_SCRIPTS?_(UPDATED|CHANGED)$/.test(k));
+    if (key) c.eventSource?.emit?.(ev[key]);
+  } catch (e) { console.warn("[麦当劳] 刷新酒馆正则列表失败", e); }
+}
+// 2.12.17 新建、复制正则：插到 at（省略时放最后）
+function insertGlobalRegex(rule, at) {
+  const all = ctx().extensionSettings;
+  if (!Array.isArray(all.regex)) all.regex = [];
+  all.regex.splice(at ?? all.regex.length, 0, rule);
+  ctx().saveSettingsDebounced();
+  noteRegexDisplay(rule);
+  refreshNativeRegex();
+}
+async function insertCharRegex(ci, rule, at) {
+  const ext = ci?.ch?.data?.extensions;
+  if (!ext) throw new Error("读不到这张角色卡");
+  const had = Array.isArray(ext.regex_scripts);
+  const list = had ? ext.regex_scripts : [];
+  const i = at ?? list.length;
+  list.splice(i, 0, rule);
+  try {
+    await writeCharRegex(ci, list);
+    if (!had) ext.regex_scripts = list;
+  } catch (e) {
+    list.splice(i, 1);
+    throw e;
+  }
+  noteRegexDisplay(rule);
+  refreshNativeRegex();
 }
 async function writeCharRegex(ci, list) {
   const write = ctx().writeExtensionField;
@@ -385,4 +423,5 @@ async function deleteCharRegex(ci, i) {
   }
   if (currentChar()?.avatar === ci.avatar) syncNativeRegexRow("#saved_scoped_scripts", rule, { remove: true });
   noteRegexDisplay(rule);
+  refreshNativeRegex();
 }

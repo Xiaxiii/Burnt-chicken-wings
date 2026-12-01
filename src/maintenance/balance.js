@@ -1,7 +1,8 @@
 // 2.8.0 余额记录：查询当前连接的余额，每次结果记在本浏览器（localStorage），据此算上一轮、近 24 / 48 小时用量。
 // 支持：中转站（OneAPI / NewAPI 的 /dashboard/billing 接口）、OpenRouter、DeepSeek。
 // 用量按相邻两次记录相减：有累计用量的用累计用量，只有余额的取余额下降部分，充值不计入。
-var BAL = { busy: false, err: "", listeners: new Set() };
+// 2.11.12 all：正在「查全部站点」时，还没查完的连接（balIdent）；siteErr：查全部站点时失败的连接及原因
+var BAL = { busy: false, err: "", listeners: new Set(), all: null, siteErr: new Map() };
 const BAL_KEEP = 7 * 864e5;
 const BAL_MAX = 400;
 // 2.9.1 余额显示可关：关掉后连接页不显示余额、不自动查询
@@ -11,7 +12,7 @@ function balShown() {
 function balSupported(source) {
   return source === "custom" || source === "openrouter" || source === "deepseek";
 }
-// 一条连接一份记录：类型 + 网址 + 密钥编号。2.9.6 站点填了系统访问令牌时查的是账户余额，同一站点的各个密钥共用一份：类型 + 站点 + 用户 ID
+// 一条连接一份记录：类型 + 网址 + 密钥编号。2.11.4 站点填了系统访问令牌时查的是账户余额，同一站点的各个密钥共用一份：类型 + 站点 + 用户 ID
 function balIdent(live = liveConnection()) {
   const acct = balAcctOf(live);
   if (acct) return [live.source, balOrigin(live.url), `acct:${acct.uid || ""}`].join("\u0001");
@@ -20,8 +21,8 @@ function balIdent(live = liveConnection()) {
 function balOrigin(url) {
   try { return new URL(url).origin; } catch { return String(url || "").replace(/\/+$/, ""); }
 }
-// 2.9.6 账户余额：NewAPI / OneAPI 站点「个人设置」里生成的系统访问令牌，加上用户 ID。
-// 2.9.7 令牌存进酒馆密钥库（与中转站密钥同类，标签注明「系统访问令牌」），站点上只记编号，换设备、换浏览器都能用。
+// 2.11.4 账户余额：NewAPI / OneAPI 站点「个人设置」里生成的系统访问令牌，加上用户 ID。
+// 2.11.6 令牌存进酒馆密钥库（与中转站密钥同类，标签注明「系统访问令牌」），站点上只记编号，换设备、换浏览器都能用。
 // 酒馆版本较旧、没有密钥库时，仍只存在本浏览器（acct.localId）
 function balAcctOf(live = liveConnection()) {
   if (live?.source !== "custom") return null;
@@ -42,7 +43,7 @@ async function balAcctToken(site) {
   const v = balAcctLocal(site);
   return v ? { value: v } : {};
 }
-const balAcctLabel = (site) => `焦香鸡翅·${site.name || "站点"}·系统访问令牌`;
+const balAcctLabel = (site) => `麦当劳·${site.name || "站点"}·系统访问令牌`;
 // token 为空：停用（删掉令牌）
 async function balSetAcct(site, uid, token) {
   const old = site.acct;
@@ -66,7 +67,7 @@ async function balSetAcct(site, uid, token) {
   site.acct = { uid, localId };
   return true;
 }
-// 2.9.7 以前只存在本浏览器的令牌，存进酒馆密钥库，别的设备就能用。返回存进去的个数
+// 2.11.6 以前只存在本浏览器的令牌，存进酒馆密钥库，别的设备就能用。返回存进去的个数
 var balAcctUploading = null;
 function balAcctUpload() {
   if (balAcctUploading) return balAcctUploading;
@@ -80,7 +81,7 @@ function balAcctUpload() {
       try {
         if (await balSetAcct(site, site.acct.uid, token)) n++;
       } catch (e) {
-        console.warn("[焦香鸡翅] 系统访问令牌存入密钥库失败", site.name, e);
+        console.warn("[麦当劳] 系统访问令牌存入密钥库失败", site.name, e);
       }
     }
     if (n) saveSettings();
@@ -89,7 +90,7 @@ function balAcctUpload() {
   return balAcctUploading;
 }
 function balStoreKey(id) {
-  return `presetAtelier:balance:${userHandle()}:${id}`;
+  return `mcdonalds:balance:${userHandle()}:${id}`;
 }
 function balRecords(live = liveConnection()) {
   try {
@@ -106,7 +107,7 @@ function balSave(live, list) {
     localStorage.setItem(balStoreKey(balIdent(live)), JSON.stringify(keep));
   } catch {}
 }
-// 2.9.6 余额记录随站点导出、导入。site：{ source, url }；secretId：这把密钥在酒馆密钥库里的编号
+// 2.11.3 余额记录随站点导出、导入。site：{ source, url }；secretId：这把密钥在酒馆密钥库里的编号
 function balRecordsOf(site, secretId) {
   return balRecords({ source: site.source, url: site.url, secretId: secretId || null });
 }
@@ -121,8 +122,8 @@ function balMerge(site, secretId, add) {
   if (fresh.length) balSave(live, [...have, ...fresh].sort((a, b) => a.t - b.t));
   return fresh.length;
 }
-// 本浏览器里已有的、同一把密钥的余额记录（如删掉站点后重新导入，密钥换了编号）：类型、网址相同，且密钥全文相同（按密钥编号向酒馆读回比对）
-async function balFromSameKey(source, url, keyText) {
+// 同一浏览器里焦香鸡翅记下的余额记录：类型、网址相同，且密钥全文相同（按密钥编号向酒馆读回比对）
+async function balFromJichi(source, url, keyText) {
   if (!keyText) return [];
   const prefix = `presetAtelier:balance:${userHandle()}:`;
   const want = `${source}\u0001${String(url || "").replace(/\/+$/, "")}\u0001`;
@@ -144,20 +145,21 @@ function onBalance(fn) {
   BAL.listeners.add(fn);
   return () => BAL.listeners.delete(fn);
 }
-function balEmit() {
+function balEmit(kind) {
   for (const fn of BAL.listeners) {
-    try { fn(); } catch {}
+    try { fn(kind); } catch {}
   }
+}
+// 站点某个密钥只存在本浏览器里时的全文（旧版酒馆没有密钥库）
+function balLocalKey(site, k = siteKey(site)) {
+  return k && (k.localKey || k.legacyKey) ? getLocalKey({ id: site.id, localId: k.localId, legacyKey: k.legacyKey }) : null;
 }
 // 当前连接的密钥全文：使用中的站点记在本浏览器的优先，其次酒馆密钥库
 async function balKey(live) {
   const active = settings().sites.find((x) => x.id === settings().activeSiteId);
   if (active && active.source === live.source && (live.source !== "custom" || (active.url || "") === (live.url || ""))) {
-    const k = siteKey(active);
-    if (k.localKey || k.legacyKey) {
-      const v = getLocalKey({ id: active.id, localId: k.localId, legacyKey: k.legacyKey });
-      if (v) return { value: v };
-    }
+    const v = balLocalKey(active);
+    if (v) return { value: v };
   }
   if (!live.secretId) return {};
   return revealSecret(live.source, live.secretId);
@@ -166,6 +168,8 @@ async function balKey(live) {
 // 网址末尾加「#」，酒馆拼上的「/models」落在 # 之后不发出，请求的就是余额接口本身；secret_id 指定用当前连接的密钥。
 // 酒馆收到站点的非 2xx 时只回 { error: true }，看不到状态码，按「站点返回错误」处理。返回 null 表示这条路走不通
 async function balViaST(url, live, headers = null) {
+  // 2.11.12 查的不是当前连接（live.site）又没有密钥库编号时，酒馆会用当前连接的密钥，不能发给别的站点；附加请求头自带令牌时除外
+  if (live.site && !live.secretId && !/^Authorization:/im.test(headers || "")) return null;
   let r;
   try {
     const s = headers ? { custom_include_headers: headers } : mods.openai?.oai_settings || {};
@@ -189,7 +193,7 @@ async function balFetch(url, key, live = null) {
   if (!key) {
     const via = live?.source === "custom" ? await balViaST(url, live) : null;
     if (via?.data) return via.data;
-    throw new Error(via?.failed ? "站点返回错误（经酒馆转发）" : "取不到当前连接的密钥");
+    throw new Error(via?.failed ? "站点返回错误（经酒馆转发）" : live?.site ? "取不到这个站点的密钥" : "取不到当前连接的密钥");
   }
   const opt = { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }, cache: "no-store" };
   let r;
@@ -274,12 +278,12 @@ async function balQueryRaw(live, key) {
     return { bal, used: null, cur: info.currency === "USD" ? "$" : "¥" };
   }
   if (live.source === "custom") {
-    if (!live.url) throw new Error("当前连接没有网址");
+    if (!live.url) throw new Error(live.site ? "站点没有网址" : "当前连接没有网址");
     return balRelay(live.url, key, live);
   }
   throw new Error("此连接类型没有余额接口");
 }
-// 2.9.6 账户余额：/api/user/self 给剩余额度 quota、已用额度 used_quota；/api/status 给换算单位（quota_per_unit，默认 500000 = $1）。
+// 2.11.4 账户余额：/api/user/self 给剩余额度 quota、已用额度 used_quota；/api/status 给换算单位（quota_per_unit，默认 500000 = $1）。
 // 令牌放在 Authorization，用户 ID 放在 New-Api-User（NewAPI 要求）。浏览器拦下（跨域）时经酒馆后台转发：这两项写进附加请求头，盖过酒馆自己的 Authorization
 async function balAccount(live, acct, tok) {
   const origin = balOrigin(live.url);
@@ -317,6 +321,28 @@ async function balAccount(live, acct, tok) {
   const n = (v) => Math.round(v / per * k * 1e6) / 1e6;
   return { bal: n(q), used: u != null ? n(u) : null, cur: rate ? "¥" : "$", acct: true };
 }
+// 查一条连接并记下，失败时抛出。getKey：取密钥全文，返回 { value } / { blocked } / {}
+async function balRun(live, getKey, gen = false) {
+  const acct = balAcctOf(live);
+  let r;
+  if (acct) r = await balAccount(live, acct, await balAcctToken(balSiteOf(live)));
+  else {
+    const k = await getKey();
+    // 中转站读不到密钥时改由酒馆后台查询；其他类型仍需密钥全文
+    if (live.source !== "custom" || live.site && !live.secretId) {
+      if (k.blocked) throw new Error("酒馆不允许读取密钥（config.yaml 中 allowKeysExposure 为 false）");
+      if (!k.value) throw new Error(!live.site ? "取不到当前连接的密钥" : live.secretId ? "取不到这个站点的密钥" : "没有保存密钥，点站点名填写");
+    }
+    r = await balQueryRaw(live, k.value || null);
+  }
+  const list = balRecords(live);
+  const rec = { t: Date.now(), bal: r.bal, used: r.used, cur: r.cur, gen: gen || undefined, unl: r.unlimited || undefined, acct: r.acct || undefined };
+  list.push(rec);
+  balSave(live, list);
+  balDeductManual(live, list[list.length - 2], rec);
+  BAL.siteErr.delete(balIdent(live));
+  return r;
+}
 // 查一次并记下。gen：生成结束后自动查的（用于「上一轮」）
 async function balanceQuery({ gen = false, quiet = false } = {}) {
   const live = liveConnection();
@@ -327,32 +353,86 @@ async function balanceQuery({ gen = false, quiet = false } = {}) {
   BAL.errFor = balIdent(live);
   balEmit();
   try {
-    const acct = balAcctOf(live);
-    let r;
-    if (acct) r = await balAccount(live, acct, await balAcctToken(balSiteOf(live)));
-    else {
-      const k = await balKey(live);
-      // 中转站读不到密钥时改由酒馆后台查询；其他类型仍需密钥全文
-      if (live.source !== "custom") {
-        if (k.blocked) throw new Error("酒馆不允许读取密钥（config.yaml 中 allowKeysExposure 为 false）");
-        if (!k.value) throw new Error("取不到当前连接的密钥");
-      }
-      r = await balQueryRaw(live, k.value || null);
-    }
-    const list = balRecords(live);
-    const rec = { t: Date.now(), bal: r.bal, used: r.used, cur: r.cur, gen: gen || undefined, unl: r.unlimited || undefined, acct: r.acct || undefined };
-    list.push(rec);
-    balSave(live, list);
-    balDeductManual(live, list[list.length - 2], rec);
-    return r;
+    return await balRun(live, () => balKey(live), gen);
   } catch (e) {
     BAL.err = e.message || String(e);
-    if (!quiet) console.warn("[焦香鸡翅] 查询余额失败", e);
+    if (!quiet) console.warn("[麦当劳] 查询余额失败", e);
     return null;
   } finally {
     BAL.busy = false;
     balEmit();
   }
+}
+// 2.11.12 一键查询全部站点：每个站点（多密钥站点的每个分组）当作一条连接来查，不必先切换过去。
+// 填了系统访问令牌的站点查一次账户余额，各分组共用。结果照常记下，站点列表、当前连接的余额跟着更新
+function balLiveOf(site, k = siteKey(site)) {
+  return { source: site.source, url: site.url || "", secretId: k?.secretId || null, site: true };
+}
+function balTargets(sites = settings().sites || []) {
+  const out = [], seen = new Set();
+  for (const site of sites) {
+    if (!balSupported(site.source)) continue;
+    for (const k of siteMulti(site) ? site.keys : [site]) {
+      const live = balLiveOf(site, k);
+      const id = balIdent(live);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ site, k, live, id, name: siteMulti(site) && !balAcctOf(live) ? `${site.name}·${keyName(site, k)}` : site.name });
+    }
+  }
+  return out;
+}
+// 站点某个密钥在「查全部站点」中的状态：{ busy, err }
+function balSiteState(site, k = siteKey(site)) {
+  const id = balIdent(balLiveOf(site, k));
+  return { busy: !!BAL.all?.has(id), err: BAL.siteErr.get(id) || "" };
+}
+// 同时查 3 个。返回 { sites: 站点数, ok: 查到的连接数, bad: [{ name, why }] }。
+// 2.11.15 BAL.all 记着正在查的连接：查全部站点时已在查询中返回 null；查单个站点（编辑窗口保存后）时跳过已在查的
+async function balQueryTargets(list) {
+  list = list.filter((t) => !BAL.all?.has(t.id));
+  const bad = [];
+  let ok = 0, i = 0;
+  if (!BAL.all) BAL.all = new Set();
+  for (const t of list) { BAL.all.add(t.id); BAL.siteErr.delete(t.id); }
+  balEmit("all");
+  const cur = balIdent();
+  const worker = async () => {
+    while (i < list.length) {
+      const t = list[i++];
+      try {
+        await balRun(t.live, async () => {
+          const v = balLocalKey(t.site, t.k);
+          return v ? { value: v } : t.k.secretId ? revealSecret(t.site.source, t.k.secretId) : {};
+        });
+        ok++;
+        if (t.id === cur && BAL.errFor === cur) BAL.err = "";
+      } catch (e) {
+        const why = e.message || String(e);
+        BAL.siteErr.set(t.id, why);
+        bad.push({ name: t.name, why });
+      } finally {
+        BAL.all?.delete(t.id);
+        if (!BAL.all?.size) BAL.all = null;
+        balEmit("all");
+      }
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));
+  } finally {
+    if (!BAL.all?.size) BAL.all = null;
+    balEmit("all");
+  }
+  return { sites: new Set(list.map((x) => x.site.id)).size, ok, bad };
+}
+async function balQueryAll() {
+  if (BAL.all) return null;
+  BAL.siteErr = new Map();
+  return balQueryTargets(balTargets());
+}
+function balQuerySite(site) {
+  return balQueryTargets(balTargets([site]));
 }
 // 2.8.5 手填余额：接口查不到账户余额（如不限额度的令牌）时，在站点上记下余额；
 // 之后每次查询到的用量从中扣除（同一站点的各个密钥共用这份余额）。只扣填写之后的用量
@@ -385,11 +465,10 @@ function balSetManual(site, text) {
   balEmit();
   return true;
 }
-// 站点列表里显示的余额：手填的优先，其次这个站点（当前密钥）最近一次查到的余额
-function balSiteText(site) {
-  const k = siteKey(site);
-  const rec = balRecords({ source: site.source, url: site.url, secretId: k?.secretId || null }).at(-1);
-  // 2.9.6 查得到账户余额时，以查到的为准
+// 站点列表里显示的余额：手填的优先，其次这个站点（当前密钥，或传入的分组 k）最近一次查到的余额
+function balSiteText(site, k = siteKey(site)) {
+  const rec = balRecords(balLiveOf(site, k)).at(-1);
+  // 2.11.4 查得到账户余额时，以查到的为准
   if (rec?.acct && rec.bal != null) return fmtMoney(rec.bal, rec.cur);
   const mb = site.manualBalance;
   if (mb) return fmtMoney(mb.amount, mb.cur);

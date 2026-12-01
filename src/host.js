@@ -11,7 +11,7 @@ async function load(name, path) {
       stUrl(path)
     );
   } catch (e) {
-    console.warn("[焦香鸡翅] 无法加载", path, e);
+    console.warn("[麦当劳] 无法加载", path, e);
     mods[name] = null;
   }
   return mods[name];
@@ -116,10 +116,11 @@ async function flushPresetNotice() {
     const et2 = ctx().eventTypes || ctx().event_types;
     await ctx().eventSource.emit(et2.OAI_PRESET_CHANGED_AFTER);
   } catch (e) {
-    console.warn("[焦香鸡翅] 通知酒馆刷新预设失败", e);
+    console.warn("[麦当劳] 通知酒馆刷新预设失败", e);
   }
 }
 // backup：写之前把服务器上的旧版本存一份备份（每批修改只存一次，由调用方决定）
+// data 由 saveDraft 用 toPreset() 新生成、之后不再改动，写回预设列表时直接用它，不再整份复制（2.11.21）
 async function writePreset(name, data, reason = "保存", { backup = true } = {}) {
   const { presets } = pm().getPresetList();
   const idx = presetIndex(name);
@@ -128,7 +129,7 @@ async function writePreset(name, data, reason = "保存", { backup = true } = {}
     try {
       await backupPut(name, presets[idx], reason);
     } catch (e) {
-      console.warn("[焦香鸡翅] 备份失败", e);
+      console.warn("[麦当劳] 备份失败", e);
       throw Object.assign(new Error(String(e?.message || e || "未知错误")), { kind: "backup" });
     }
   }
@@ -145,8 +146,8 @@ async function writePreset(name, data, reason = "保存", { backup = true } = {}
   if (idx !== void 0 && idx >= 0) {
     // 原地替换：别的扩展可能拿着旧对象的引用，换成新对象的话它下次保存会把旧内容写回去
     const cur = presets[idx];
-    if (cur && typeof cur === "object") { replaceInPlace(cur, structuredClone(data)); forgetSize(cur); }
-    else presets[idx] = structuredClone(data);
+    if (cur && typeof cur === "object") { replaceInPlace(cur, data); forgetSize(cur); }
+    else presets[idx] = data;
   }
   if (name === currentPresetName() && restChanged) {
     toast(`「${name}」的温度等参数已写入预设文件。正在使用的参数要在酒馆里重新选一次这个预设才会更新`, "warning");
@@ -172,7 +173,7 @@ async function writePreset(name, data, reason = "保存", { backup = true } = {}
         presetRegexRefreshName = name;
         await ctx().eventSource.emit(et2.PRESET_CHANGED, { apiId: "openai", name });
       } catch (e) {
-        console.warn("[焦香鸡翅] 正则已保存，通知酒馆刷新失败", e);
+        console.warn("[麦当劳] 正则已保存，通知酒馆刷新失败", e);
         toast("正则已保存，请重新选择预设以刷新酒馆正则列表", "warning");
       } finally {
         presetRegexRefreshName = previousRefresh;
@@ -284,19 +285,30 @@ async function updateWorldEntry(name, uid, fields) {
   } catch {
   }
 }
-// 2.9.19 删掉世界书里的一条（按 uid 找）
+// 2.12.0 删掉世界书里的一条（按 uid 找）
 async function deleteWorldEntry(name, uid) {
+  return deleteWorldEntries(name, [uid]);
+}
+// 批量删除世界书条目（单次读入、写回）
+async function deleteWorldEntries(name, uids) {
   const wi = mods.wi;
   if (!wi?.loadWorldInfo || !wi?.saveWorldInfo) throw new Error("无法写入世界书，酒馆版本可能过旧");
   const data = await wi.loadWorldInfo(name);
-  const k = Object.keys(data?.entries || {}).find((x) => String(data.entries[x]?.uid) === String(uid));
-  if (k === undefined) throw new Error("条目已不存在");
-  delete data.entries[k];
+  const want = new Set((uids || []).map((u) => String(u)));
+  let removed = 0;
+  for (const k of Object.keys(data?.entries || {})) {
+    if (want.has(String(data.entries[k]?.uid))) {
+      delete data.entries[k];
+      removed++;
+    }
+  }
+  if (!removed) throw new Error("条目已不存在");
   await wi.saveWorldInfo(name, data, true);
   try {
     wi.reloadEditor?.(name);
   } catch {
   }
+  return removed;
 }
 function listPersonas() {
   const map = ctx().powerUserSettings?.personas || {};
@@ -385,7 +397,7 @@ function keepKeyId(site, view) {
 }
 // 旧版酒馆没有密钥库编号：密钥只存在这个浏览器里，不写进会上传到服务器的设置文件
 function localKeyName(siteId) {
-  return `presetAtelier:key:${userHandle()}:${siteId}`;
+  return `mcdonalds:key:${userHandle()}:${siteId}`;
 }
 function getLocalKey(site) {
   try {
@@ -406,7 +418,7 @@ function setLocalKey(siteId, key) {
 // 2.5.0 存进酒馆密钥库的密钥，在这个浏览器里另留一份，眼睛按钮看全文时用：
 // 酒馆默认不把已保存的密钥发回浏览器（config.yaml 的 allowKeysExposure）。和上面一样只存在本浏览器，不进设置文件
 function keyCopyName(secretId) {
-  return `presetAtelier:keycopy:${userHandle()}:${secretId}`;
+  return `mcdonalds:keycopy:${userHandle()}:${secretId}`;
 }
 function getKeyCopy(secretId) {
   try {
@@ -483,7 +495,7 @@ async function dropKey(source, id) {
   try {
     await mods.secrets.deleteSecret(secretKey, id);
   } catch (e) {
-    console.warn("[焦香鸡翅] 删除密钥失败", e);
+    console.warn("[麦当劳] 删除密钥失败", e);
   }
 }
 // 2.5.0 取出已保存密钥的全文：先用本浏览器留的那份；没有再问酒馆，酒馆要在 config.yaml 打开 allowKeysExposure 才给。
@@ -538,7 +550,7 @@ function pruneKeyCopies(state) {
     const lists = Object.values(state || {}).filter(Array.isArray);
     if (!lists.some((l) => l.length)) return;
     const alive = new Set(lists.flat().map((x) => x?.id).filter(Boolean));
-    const prefix = `presetAtelier:keycopy:${userHandle()}:`;
+    const prefix = `mcdonalds:keycopy:${userHandle()}:`;
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
       if (k?.startsWith(prefix) && !alive.has(k.slice(prefix.length))) localStorage.removeItem(k);
@@ -555,7 +567,7 @@ function setSelect(sel, value) {
   }
   el2.val(value).trigger("change");
 }
-// 2.9.6 正在切换连接（换网址、密钥、模型）的次数：其间模型和网址可能对不上，站点模型不跟随
+// 2.11.5 正在切换连接（换网址、密钥、模型）的次数：其间模型和网址可能对不上，站点模型不跟随
 var connApplying = 0;
 async function applyConnection(site, opts = {}) {
   connApplying++;
@@ -565,7 +577,7 @@ async function applyConnection(site, opts = {}) {
     return r;
   } finally { connApplying--; holdModelSync(1500); }
 }
-// 2.9.8 流式输出：酒馆把它存在预设里（stream_openai），同一个预设换了 API 也跟着预设走。
+// 2.11.7 流式输出：酒馆把它存在预设里（stream_openai），同一个预设换了 API 也跟着预设走。
 // 这里按「预设 + 站点」记下开关，切换预设或连接后套用记下的值；没记过的组合照旧跟随预设
 function liveStream() {
   return !!mods.openai?.oai_settings?.stream_openai;
@@ -658,7 +670,7 @@ function liveModelOptions() {
   return $(`${src.modelList || src.model} option`).map((_, o) => o.value).toArray().filter(Boolean);
 }
 function setLiveModel(model) {
-  // 2.9.6 本扩展换模型时由调用方同时改站点记录，这里先不跟随，等酒馆把新模型写进设置
+  // 2.11.5 本扩展换模型时由调用方同时改站点记录，这里先不跟随，等酒馆把新模型写进设置
   holdModelSync(1500);
   const source = mods.openai?.oai_settings?.chat_completion_source;
   const src = SOURCES[source];
@@ -748,7 +760,7 @@ function setBindPresetToConnection(on) {
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
-var DB = "preset-atelier";
+var DB = "mcdonalds";
 var BACKUP_MAX = 10;
 // 2.4.2：自动备份可关闭，保留份数可选 1–30。世界书的备份同样适用
 function backupOn() {
@@ -762,7 +774,7 @@ var dbp = null;
 function db() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 2);
+    const req = indexedDB.open(DB, 3);
     req.onupgradeneeded = () => {
       const d = req.result;
       if (!d.objectStoreNames.contains("backups")) {
@@ -771,6 +783,8 @@ function db() {
       }
       // 1.3.9：自定义背景图等本地文件，只存在这个浏览器里
       if (!d.objectStoreNames.contains("assets")) d.createObjectStore("assets");
+      // 2.15.3：最近删除的大体量快照（预设、世界书等），避免撑爆 localStorage 配额
+      if (!d.objectStoreNames.contains("trash")) d.createObjectStore("trash", { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -785,15 +799,54 @@ function tx(store, mode, fn) {
     t.onerror = () => reject(t.error);
   }));
 }
+async function trashBlobPut(id, data) {
+  try {
+    await tx("trash", "readwrite", (s) => s.put({ id, data, at: Date.now() }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function trashBlobGet(id) {
+  try {
+    const rec = await tx("trash", "readonly", (s) => s.get(id));
+    return rec ? rec.data : null;
+  } catch {
+    return null;
+  }
+}
+async function trashBlobDel(id) {
+  try { await tx("trash", "readwrite", (s) => s.delete(id)); } catch {}
+}
+async function trashBlobClear() {
+  try { await tx("trash", "readwrite", (s) => s.clear()); } catch {}
+}
 // 旧版没有记账号的备份，只给默认账号看
 function backupMine(b) {
   return b.user ? b.user === userHandle() : userHandle() === "default-user";
 }
+// 2.11.21 写入时 IndexedDB 自己会复制一份，不再先 structuredClone；
+// 清理旧备份要把这个预设的所有备份整份读出来（大预设 10 份就是十几 MB），放到保存之后、空闲时再做，不挡保存
 async function backupPut(preset, data, reason) {
   if (!backupOn()) return;
-  await tx("backups", "readwrite", (s) => s.add({ preset, user: userHandle(), reason, time: Date.now(), data: structuredClone(data) }));
-  const list = await backupList(preset);
-  for (const old of list.slice(backupMax())) await tx("backups", "readwrite", (s) => s.delete(old.id));
+  await tx("backups", "readwrite", (s) => s.add({ preset, user: userHandle(), reason, time: Date.now(), data }));
+  queueBackupPrune(preset);
+}
+var backupPrunes = new Map();
+function queueBackupPrune(preset) {
+  if (backupPrunes.has(preset)) return;
+  const run = async () => {
+    try {
+      const list = await backupList(preset);
+      for (const old of list.slice(backupMax())) await tx("backups", "readwrite", (s) => s.delete(old.id));
+    } catch (e) {
+      console.warn("[麦当劳] 清理旧备份失败", e);
+    } finally {
+      backupPrunes.delete(preset);
+    }
+  };
+  const idle = globalThis.requestIdleCallback;
+  backupPrunes.set(preset, idle ? idle(() => run(), { timeout: 5e3 }) : setTimeout(run, 2e3));
 }
 async function backupList(preset) {
   const all = await tx("backups", "readonly", (s) => s.index("preset").getAll(preset));
@@ -801,6 +854,14 @@ async function backupList(preset) {
 }
 async function backupGet(id) {
   return tx("backups", "readonly", (s) => s.get(id));
+}
+// 2.13.0 备份可起名（最多 60 字，留空恢复显示原因）。写不进去时抛错，由调用方提示
+async function backupRename(id, customName) {
+  const b = await backupGet(id);
+  if (!b) throw new Error("这份备份已不在");
+  b.customName = String(customName || "").trim().slice(0, 60);
+  await tx("backups", "readwrite", (s) => s.put(b));
+  return b;
 }
 async function assetPut(key, blob) {
   await tx("assets", "readwrite", (s) => s.put(blob, key));

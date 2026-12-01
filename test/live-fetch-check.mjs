@@ -9,25 +9,25 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/api/backends/chat-completions/status', (r) => r.fulfill({ json: { data: [{ id: 'claude-x' }, { id: 'claude-y' }, { id: 'gemini-z' }] } }));
   await page.goto('http://127.0.0.1:8765/test/site/index.html');
-  await page.waitForFunction(() => window.__presetAtelier?.open);
+  await page.waitForFunction(() => window.__mcdonalds?.open);
   await page.evaluate(() => {
     window.__toasts = [];
     window.toastr = Object.fromEntries(['success', 'info', 'warning', 'error'].map((k) => [k, (m) => window.__toasts.push(`${k}:${m}`)]));
     const s = window.SillyTavern.getContext().extensionSettings;
-    s.presetAtelier = { sites: [{ id: 's1', name: '中转A', source: 'custom', url: 'https://example.com/v1', model: 'claude-x', models: [], keyMask: 'sk-…L3a' }], activeSiteId: 's1' };
-    window.__presetAtelier.open('conn');
+    s.mcdonalds = { sites: [{ id: 's1', name: '中转A', source: 'custom', url: 'https://example.com/v1', model: 'claude-x', models: [], keyMask: 'sk-…L3a' }], activeSiteId: 's1' };
+    window.__mcdonalds.open('conn');
   });
   const arrow = () => page.locator('.pa-live .pa-model-btn i').count();
   await page.locator('[data-a=livefetch]').waitFor();
   assert.equal(await arrow(), 0, '没有模型列表时不显示 ▾');
   assert.equal(await page.locator('.pa-live [data-a=testmodel]').getAttribute('aria-label'), '发送测试消息');
   assert.equal(await page.locator('.pa-plan-sites .pa-optgroup').count(), 0, '站点那块只放站点');
-  assert.equal(await page.locator('.pa-plan-opts .pa-optgroup').count(), 2, '两个选项在方案下面');
+  assert.equal(await page.locator('[data-page=schemes] .pa-plan-opts .pa-optgroup').count(), 2, '两个选项在方案页');
   ok('模型旁有拉取和测试，没拉取时模型框没有 ▾');
 
   await page.click('[data-a=livefetch]');
   await page.locator('.pa-live .pa-model-btn i').waitFor();
-  assert.deepEqual(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.sites[0].models), ['claude-x', 'claude-y', 'gemini-z'], '拉取到的列表记进使用中的站点');
+  assert.deepEqual(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.sites[0].models), ['claude-x', 'claude-y', 'gemini-z'], '拉取到的列表记进使用中的站点');
   await page.click('[data-a=livemodel]');
   await page.locator('.pa-mpick-item').first().waitFor();
   assert.equal(await page.locator('.pa-mpick-item').count(), 3, '点 ▾ 列出全部模型');
@@ -41,18 +41,18 @@ try {
   await page.fill('.pa-mpick input', 'gem');
   await page.waitForTimeout(100);
   assert.deepEqual(await page.locator('.pa-ksec b').allTextContents(), ['Gemini'], '搜索时只留有结果的系列');
-  assert.equal(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.modelView), 'cat');
-  await page.locator('.pa-sheet-x').last().click();
+  assert.equal(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.modelView), 'cat');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(450); // 2.12.30 起从模型框打开的是下拉，没有 ✕，按 Esc 或点外面关；2.15.0 收回模型框的动画 360ms
   // 2.6.8 段落的展开、收起记住最后一次：重新打开时 Gemini 仍展开
   await page.waitForTimeout(250);
   await page.click('[data-a=livemodel]');
   await page.locator('.pa-ksec').first().waitFor();
   assert.deepEqual(await page.locator('.pa-ksec').evaluateAll((x) => x.map((y) => y.getAttribute('aria-expanded'))), ['true', 'true'], '重新打开后段落保持最后一次的状态');
-  await page.locator('.pa-sheet-x').last().click();
+  await page.keyboard.press('Escape'); await page.waitForTimeout(450); // 2.12.30 起从模型框打开的是下拉，没有 ✕，按 Esc 或点外面关；2.15.0 收回模型框的动画 360ms
   ok('拉取后出现 ▾，点开是全部模型');
 
   // 2.5.0 自建分类：多选 → 搜索 → 全选搜索结果 → 新建分类；加入已有分类；编辑模型；改名；删除
-  const cats = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.sites[0].modelCats || []);
+  const cats = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.sites[0].modelCats || []);
   const heads = () => page.locator('.pa-mpick-list .pa-ksec b').allTextContents();
   const topSheet = () => page.locator('.pa-sheet').last();
   await page.click('[data-a=livemodel]');
@@ -124,6 +124,8 @@ try {
   if (!(await page.locator('.pa-mpick-list .pa-mpick-item[data-m="claude-y"]').count())) await page.locator('.pa-mpick-list .pa-ksec', { hasText: '我的 Claude' }).click();
   await page.locator('.pa-mpick-list .pa-mpick-item[data-m="claude-y"]').click();
   await page.waitForFunction(() => window.__toasts.some((t) => /模型已切换为 claude-y/.test(t)));
+  // 2.15.0 选中的那一行收回模型框，等模型框换成新名字再拿掉面板；测试页不换名字，最多等 700ms
+  await page.waitForSelector('.pa-sheet-mask', { state: 'detached', timeout: 3000 });
   ok('自建分类：多选新建、加入、编辑、改名、删除；没分进去的按系列自动分段');
 
   // 2.5.0 测试：用选中的模型发一句「Hi」，回了就算能用；失败时第二行用最简单的话解释状态码

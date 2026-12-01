@@ -12,3 +12,8 @@ dist/
 test/site/st/
 .taste-skill/
 __pycache__/
+dogfood-output/
+.claude/skills/interaction-design/
+# 在线预览环境同步时会带上的文件
+public/assets/aistudio/
+bun.lock
