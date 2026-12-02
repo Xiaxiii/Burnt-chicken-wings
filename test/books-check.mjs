@@ -10,7 +10,7 @@ const page = await ctx.newPage();
 const errs = [];
 page.on("pageerror", (e) => errs.push(e.message));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
 await page.evaluate(async () => {
   const wi = await import("/test/site/scripts/world-info.js");
   wi.world_names.push("林遥的世界", "城市设定", "沈岸's Lorebook", "通用文风");
@@ -41,11 +41,11 @@ await page.evaluate(async () => {
   c.writeExtensionField = async (id, k, v) => { window.__wef = [id, k, structuredClone(v)]; c.characters[Number(id)].data.extensions[k] = v; };
   c.reloadCurrentChat = async () => { window.__reloaded = (window.__reloaded || 0) + 1; };
 });
-await page.evaluate(() => window.__mcdonalds.open("preset"));
+await page.evaluate(() => window.__presetAtelier.open("preset"));
 await page.waitForTimeout(300);
 // 样式表完整：文本里每个顶层块浏览器都认得（多出的文字、合并冲突留下的标记会让紧跟的那条规则失效）
 const css = await page.evaluate(() => {
-  const el = document.getElementById("mcd-style");
+  const el = document.getElementById("pa-style");
   const text = el.textContent.replace(/\/\*[\s\S]*?\*\//g, "");
   let depth = 0, blocks = 0;
   for (const ch of text) { if (ch === "{") { if (depth === 0) blocks++; depth++; } else if (ch === "}") depth--; }
@@ -313,7 +313,7 @@ await page.waitForTimeout(300);
 assert.strictEqual(await page.evaluate(() => window.__reloaded), 1, "改过显示美化的正则，关面板时重新载入一次聊天");
 // 宽屏：列表和条目并排
 await page.setViewportSize({ width: 1280, height: 820 });
-await page.evaluate(() => window.__mcdonalds.open("preset"));
+await page.evaluate(() => window.__presetAtelier.open("preset"));
 await page.click('.pa-subnav [data-tab="books"]');
 await page.waitForTimeout(600);
 assert.ok(await page.$eval(".pa-bk-list", (x) => x.offsetParent !== null) && await page.$eval(".pa-bk-detail", (x) => !x.hidden), "宽屏并排，自动打开一本");

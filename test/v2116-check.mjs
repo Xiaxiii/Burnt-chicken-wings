@@ -10,7 +10,7 @@ const URL = process.env.PA_TEST_URL || "http://127.0.0.1:8765/test/site/index.ht
 async function setup(page) {
   page.on("pageerror", (e) => errs.push(e.message));
   await page.goto(URL);
-  await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
   await page.evaluate(async () => {
     const wi = await import("/test/site/scripts/world-info.js");
     wi.world_names.push("城市设定");
@@ -20,7 +20,7 @@ async function setup(page) {
     } };
     const live = window.__mock.live;
     live.extensions = { ...(live.extensions || {}), regex_scripts: [{ id: "p1", scriptName: "清除多余内容", findRegex: "a", replaceString: "", placement: [2], disabled: false }] };
-    window.SillyTavern.getContext().extensionSettings.mcdonalds.sutureLayout = undefined;
+    window.SillyTavern.getContext().extensionSettings.presetAtelier.sutureLayout = undefined;
   });
 }
 const sheetTop = (page) => page.locator(".pa-sheet-mask:not(.pa-out)").last();
@@ -31,7 +31,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true });
   const page = await ctx.newPage();
   await setup(page);
-  await page.evaluate(() => window.__mcdonalds.open("organize"));
+  await page.evaluate(() => window.__presetAtelier.open("organize"));
   await page.waitForTimeout(300);
   const tabs = await page.$$eval(".pa-tabs button.pa-nav-work, .pa-tabs button.pa-nav-phone", (bs) => bs.filter((b) => b.offsetParent).map((b) => { const s = b.querySelector("span"); const r = b.getBoundingClientRect(); return { t: s.textContent, shown: getComputedStyle(s).display !== "none" && s.getBoundingClientRect().width > 10, w: Math.round(r.width) }; }));
   assert.deepEqual(tabs.map((x) => x.t), ["预设", "缝合", "检查", "连接", "更多"]);
@@ -39,7 +39,7 @@ try {
   assert.ok(Math.max(...tabs.map((x) => x.w)) - Math.min(...tabs.map((x) => x.w)) <= 1, "五项等宽");
   ok("手机底栏：五项图标加两字标签，等宽");
 
-  await page.evaluate(() => window.__mcdonalds.open("suture"));
+  await page.evaluate(() => window.__presetAtelier.open("suture"));
   await page.waitForTimeout(300);
   assert.equal(await page.locator(".pa-swbar").isVisible(), true, "缝合页默认切换布局");
   const listH = await page.locator(".pa-src-list").evaluate((x) => x.getBoundingClientRect().height);
@@ -47,7 +47,7 @@ try {
   ok("缝合页手机上默认「从 | 到」切换");
 
   // 世界书条目：编辑窗里改了名称，点「删除」再取消，窗口和填的字都还在；确认删除后可从页头备份恢复
-  await page.evaluate(() => window.__mcdonalds.open("books"));
+  await page.evaluate(() => window.__presetAtelier.open("books"));
   await page.waitForTimeout(300);
   assert.equal(await page.locator(".pa-savebar").isHidden(), true, "世界书页不显示预设的保存栏");
   await page.click('.pa-bk-row[data-book="城市设定"]');
@@ -79,7 +79,7 @@ try {
   ok("世界书页头的备份按钮：一个窗口里直接恢复");
 
   // 清理 → 本地备份：点一行就是这本书的备份
-  await page.evaluate(() => window.__mcdonalds.open("clean"));
+  await page.evaluate(() => window.__presetAtelier.open("clean"));
   await page.waitForTimeout(400);
   assert.equal(await page.locator('.pa-top [data-g="backups"]').isHidden(), true, "清理页不显示页头备份按钮");
   await page.click('[data-kind="local"]');
@@ -100,7 +100,7 @@ try {
   ok("清理 → 扩展数据：没有横向溢出");
 
   // 正则：编辑窗里点「删除」再取消，窗口还在
-  await page.evaluate(() => window.__mcdonalds.open("rx"));
+  await page.evaluate(() => window.__presetAtelier.open("rx"));
   await page.waitForTimeout(300);
   await page.click('.pa-rx-row[data-kind="preset"] .pa-name');
   await page.waitForTimeout(300);
@@ -121,7 +121,7 @@ try {
   const wp = await wctx.newPage();
   await setup(wp);
   for (const k of ["organize", "rx"]) {
-    await wp.evaluate((k) => window.__mcdonalds.open(k), k);
+    await wp.evaluate((k) => window.__presetAtelier.open(k), k);
     await wp.waitForTimeout(400);
     const pg = wp.locator(`[data-page="${k}"]`);
     if (k === "rx") await pg.locator(".pa-rx-row .pa-name").first().click();

@@ -1,4 +1,4 @@
-var TRASH_KEY = "mcd_recent_deleted_v1";
+var TRASH_KEY = "pa_recent_deleted_v1";
 var TRASH_DAYS = 7;
 var TRASH_INLINE_MAX = 24 * 1024;
 function holdDeleteSpec(mode) {
@@ -146,7 +146,7 @@ function toast(msg, type = "info") {
     }
   }
   const t = globalThis.toastr;
-  if (!t?.[kind]) return console.log("[麦当劳]", msg);
+  if (!t?.[kind]) return console.log("[焦香鸡翅]", msg);
   // 2.8.0 点按即关闭，与酒馆其他提示一致
   // 2.11.17 停留时间按字数算（约每秒 8 字）：至少 3 秒、报错至少 6 秒，至多 8 秒
   const len = plain.length;

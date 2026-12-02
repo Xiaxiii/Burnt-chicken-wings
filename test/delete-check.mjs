@@ -11,7 +11,7 @@ page.on("pageerror", (e) => errs.push(e.message));
 const deleted = [];
 await page.route("**/api/presets/delete", async (r) => { deleted.push(JSON.parse(r.request().postData()).name); await r.fulfill({ status: 200, body: "{}" }); });
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
 const top = ".pa-sheet-mask:not(.pa-out)";
 await page.evaluate(() => {
   window.__toasts = [];
@@ -40,10 +40,10 @@ const tick = (name) => page.locator(`${top} .pa-dm-item`, { hasText: name }).cli
 const okBox = async (pg) => { await page.waitForTimeout(450); return page.locator(`[data-page=${pg}] .pa-rdb-open .pa-rdb-ok`).boundingBox(); }; // 等抽屉滑出动画结束再量位置
 const tapOk = async (pg) => { const b = await okBox(pg); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(300); };
 const holdOk = async (pg, ms = 1750) => { const b = await okBox(pg); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.waitForTimeout(ms); await page.mouse.up(); await page.waitForTimeout(500); };
-const trash = () => page.evaluate(() => JSON.parse(localStorage.getItem("mcd_recent_deleted_v1") || "[]").map((x) => `${x.kind}:${x.name}`));
+const trash = () => page.evaluate(() => JSON.parse(localStorage.getItem("pa_recent_deleted_v1") || "[]").map((x) => `${x.kind}:${x.name}`));
 
 // 正则：原地多选删除模式（留在列表页、底部出现全选、删除栏，不自动展开搜索）
-await page.evaluate(() => window.__mcdonalds.open("rx"));
+await page.evaluate(() => window.__presetAtelier.open("rx"));
 await page.waitForTimeout(400);
 assert.strictEqual(await page.locator(".pa-rx-row .pa-del").count(), 0, "行上不再有垃圾桶");
 assert.ok(await nextTo("[data-page=rx] [data-r=add]", "[data-page=rx] [data-r=delmany]") < 12, "垃圾桶紧挨 ＋");
@@ -70,7 +70,7 @@ assert.deepStrictEqual(await trash(), ["regex:去掉多余空行"], "删掉的�
 console.log("✓ 正则：原地多选删除");
 
 // 世界书详情页：顶栏只留 ← 书名 + 🔍 + ＋ + ⋯；单条目 ⋯ 支持复制/删除；顶栏 ⋯ 管整本书与批量删条目
-await page.evaluate(() => window.__mcdonalds.open("books"));
+await page.evaluate(() => window.__presetAtelier.open("books"));
 await page.waitForTimeout(400);
 assert.ok(await nextTo("[data-page=books] .pa-bk-bar [data-b=add]", "[data-page=books] .pa-bk-bar [data-b=delmany]") < 12, "列表的垃圾桶紧挨 ＋");
 await page.locator('.pa-bk-row[data-book="示例世界书"] .pa-name').click();
@@ -118,7 +118,7 @@ assert.deepStrictEqual((await trash()).filter((x) => x.startsWith("world:")).sor
 console.log("✓ 世界书：详情页双层 ⋯；列表原地多选删除");
 
 // 预设：工具栏不再外露垃圾桶，收进预设选择器（2.12.24 起为贴着按钮的浮层）
-await page.evaluate(() => window.__mcdonalds.open("organize"));
+await page.evaluate(() => window.__presetAtelier.open("organize"));
 await page.waitForTimeout(400);
 assert.strictEqual(await page.locator("[data-page=organize] [data-tool=delpreset]").count(), 0, "条目页工具栏不再外露删预设垃圾桶");
 await page.click("[data-page=organize] .pa-picker-slot .pa-namebtn");

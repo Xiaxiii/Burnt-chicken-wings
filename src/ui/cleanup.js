@@ -55,7 +55,7 @@ async function restoreArchived(entry, { ask = true } = {}) {
   const i = list.indexOf(entry);
   if (i >= 0) list.splice(i, 1);
   saveSettings();
-  await userFileDel(entry.path).catch((e) => console.warn("[麦当劳] 归档文件删除失败", e));
+  await userFileDel(entry.path).catch((e) => console.warn("[焦香鸡翅] 归档文件删除失败", e));
   dropDraft(entry.name);
   return true;
 }

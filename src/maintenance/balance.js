@@ -43,7 +43,7 @@ async function balAcctToken(site) {
   const v = balAcctLocal(site);
   return v ? { value: v } : {};
 }
-const balAcctLabel = (site) => `麦当劳·${site.name || "站点"}·系统访问令牌`;
+const balAcctLabel = (site) => `焦香鸡翅·${site.name || "站点"}·系统访问令牌`;
 // token 为空：停用（删掉令牌）
 async function balSetAcct(site, uid, token) {
   const old = site.acct;
@@ -81,7 +81,7 @@ function balAcctUpload() {
       try {
         if (await balSetAcct(site, site.acct.uid, token)) n++;
       } catch (e) {
-        console.warn("[麦当劳] 系统访问令牌存入密钥库失败", site.name, e);
+        console.warn("[焦香鸡翅] 系统访问令牌存入密钥库失败", site.name, e);
       }
     }
     if (n) saveSettings();
@@ -90,7 +90,7 @@ function balAcctUpload() {
   return balAcctUploading;
 }
 function balStoreKey(id) {
-  return `mcdonalds:balance:${userHandle()}:${id}`;
+  return `presetAtelier:balance:${userHandle()}:${id}`;
 }
 function balRecords(live = liveConnection()) {
   try {
@@ -122,22 +122,24 @@ function balMerge(site, secretId, add) {
   if (fresh.length) balSave(live, [...have, ...fresh].sort((a, b) => a.t - b.t));
   return fresh.length;
 }
-// 同一浏览器里焦香鸡翅记下的余额记录：类型、网址相同，且密钥全文相同（按密钥编号向酒馆读回比对）
+// 同一浏览器里旧版/同源扩展记下的余额记录：类型、网址相同，且密钥全文相同（按密钥编号向酒馆读回比对）
 async function balFromJichi(source, url, keyText) {
   if (!keyText) return [];
-  const prefix = `presetAtelier:balance:${userHandle()}:`;
+  const prefixes = [`presetAtelier:balance:${userHandle()}:`, `mcdonalds:balance:${userHandle()}:`];
   const want = `${source}\u0001${String(url || "").replace(/\/+$/, "")}\u0001`;
-  let names = [];
-  try { names = Object.keys(localStorage).filter((k) => k.startsWith(prefix + want)); } catch { return []; }
-  for (const name of names) {
-    const sid = name.slice((prefix + want).length);
-    if (!sid) continue;
-    const got = await revealSecret(source, sid).catch(() => ({}));
-    if (got.value !== keyText) continue;
-    try {
-      const v = JSON.parse(localStorage.getItem(name) || "[]");
-      return Array.isArray(v) ? v : [];
-    } catch { return []; }
+  for (const prefix of prefixes) {
+    let names = [];
+    try { names = Object.keys(localStorage).filter((k) => k.startsWith(prefix + want)); } catch { continue; }
+    for (const name of names) {
+      const sid = name.slice((prefix + want).length);
+      if (!sid) continue;
+      const got = await revealSecret(source, sid).catch(() => ({}));
+      if (got.value !== keyText) continue;
+      try {
+        const v = JSON.parse(localStorage.getItem(name) || "[]");
+        if (Array.isArray(v) && v.length) return v;
+      } catch {}
+    }
   }
   return [];
 }
@@ -356,7 +358,7 @@ async function balanceQuery({ gen = false, quiet = false } = {}) {
     return await balRun(live, () => balKey(live), gen);
   } catch (e) {
     BAL.err = e.message || String(e);
-    if (!quiet) console.warn("[麦当劳] 查询余额失败", e);
+    if (!quiet) console.warn("[焦香鸡翅] 查询余额失败", e);
     return null;
   } finally {
     BAL.busy = false;

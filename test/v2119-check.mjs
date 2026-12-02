@@ -8,13 +8,13 @@ const browser = await chromium.launch({ executablePath: process.env.PW_CHROME ||
 const ok = (m) => console.log("✓", m);
 const errs = [];
 const top = ".pa-sheet-mask:not(.pa-out)";
-const S = (page) => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds);
+const S = (page) => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier);
 async function open(w = 390, h = 844, mobile = true) {
   const page = await (await browser.newContext({ viewport: { width: w, height: h }, hasTouch: mobile, isMobile: mobile })).newPage();
   page.on("pageerror", (e) => errs.push(e.message));
   page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errs.push(m.text()); });
   await page.goto("http://127.0.0.1:8765/test/site/index.html");
-  await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
   return page;
 }
 try {
@@ -36,12 +36,12 @@ try {
   await page.evaluate(async () => {
     const sec = await import("/test/site/scripts/secrets.js");
     sec.secret_state.api_key_custom.push({ id: "k1", value: "-k1", active: true }, { id: "k2", value: "-k2", active: false }, { id: "k3", value: "-k3", active: false });
-    window.SillyTavern.getContext().extensionSettings.mcdonalds = { balanceShow: true, sites: [
+    window.SillyTavern.getContext().extensionSettings.presetAtelier = { balanceShow: true, sites: [
       { id: "s1", name: "月栖", source: "custom", url: "https://example.com/v1", model: "m1", models: ["m1"], secretId: "k1", keyMask: "sk-…k1" },
       { id: "s2", name: "梧桐", source: "custom", url: "https://b.example.com/v1", keyId: "g1", keys: [
         { id: "g1", name: "按次", secretId: "k2", model: "x" }, { id: "g2", name: "按量", secretId: "k3", model: "y" }] },
       { id: "s3", name: "深海", source: "deepseek", url: "", model: "deepseek-chat", models: [], secretId: "k4" }], activeSiteId: "s1" };
-    window.__mcdonalds.open("conn");
+    window.__presetAtelier.open("conn");
   });
   await page.waitForTimeout(500);
 
@@ -120,9 +120,9 @@ try {
   const heads = await page.evaluate(() => [...document.querySelectorAll(".pa-plan-sites .pa-head-btns .pa-head-ico")].map((b) => { const c = getComputedStyle(b); return { a: b.dataset.a, bg: c.backgroundColor, sh: c.boxShadow, bc: c.borderTopColor, bw: c.borderTopWidth }; }));
   const plus = heads.find((x) => x.a === "new"), more = heads.find((x) => x.a === "sitesedit"); // 2.14.0 ⋯ 换成铅笔
   assert.ok(plus && more && plus.bg === more.bg && plus.sh === more.sh, "＋ 与铅笔同底色、同阴影：" + JSON.stringify(heads));
-  const thread = await page.evaluate(() => { const p = document.createElement("i"); p.style.color = "var(--pa-thread)"; document.getElementById("mcd-root").append(p); const c = getComputedStyle(p).color; p.remove(); return c; });
+  const thread = await page.evaluate(() => { const p = document.createElement("i"); p.style.color = "var(--pa-thread)"; document.getElementById("pa-root").append(p); const c = getComputedStyle(p).color; p.remove(); return c; });
   assert.ok(!(plus.bw !== "0px" && plus.bc === thread) && !plus.sh.includes(thread), "＋ 没有 1px 主题色实线框");
-  const chip = await page.evaluate(() => { const c = document.querySelector(".pa-plan-sites .pa-site-on-chip"); const cs = getComputedStyle(c); const ok = getComputedStyle(document.getElementById("mcd-root")).getPropertyValue("--pa-ok").trim(); const p = document.createElement("i"); p.style.color = ok; document.body.append(p); const okc = getComputedStyle(p).color; p.remove(); return { color: cs.color, okc, bg: cs.backgroundColor, h: c.getBoundingClientRect().height }; });
+  const chip = await page.evaluate(() => { const c = document.querySelector(".pa-plan-sites .pa-site-on-chip"); const cs = getComputedStyle(c); const ok = getComputedStyle(document.getElementById("pa-root")).getPropertyValue("--pa-ok").trim(); const p = document.createElement("i"); p.style.color = ok; document.body.append(p); const okc = getComputedStyle(p).color; p.remove(); return { color: cs.color, okc, bg: cs.backgroundColor, h: c.getBoundingClientRect().height }; });
   assert.ok(chip.color === chip.okc && chip.h <= 27, "「使用中」用语义绿：" + JSON.stringify(chip));
   const pill = await page.evaluate(() => { const b = document.querySelector(".pa-plan-sites [data-a=sitefold]"); return { svg: !!b.querySelector("svg"), text: b.textContent }; });
   assert.ok(pill.svg && !/[▸▾▶]/.test(pill.text), "「N 组」胶囊用细线 SVG 箭头：" + pill.text);
@@ -157,7 +157,7 @@ try {
   await ap.route("**/api/secrets/rotate", (r) => r.fulfill({ status: 404, body: "" }));
   await ap.evaluate(() => {
     const ctx = window.SillyTavern.getContext();
-    ctx.extensionSettings.mcdonalds = { sites: [{ id: "yw", name: "云雾", source: "custom", url: "https://yw.example/v1", model: "claude-haiku-4-5", models: ["claude-haiku-4-5", "gemini-2.5-flash", "deepseek-v4"] }],
+    ctx.extensionSettings.presetAtelier = { sites: [{ id: "yw", name: "云雾", source: "custom", url: "https://yw.example/v1", model: "claude-haiku-4-5", models: ["claude-haiku-4-5", "gemini-2.5-flash", "deepseek-v4"] }],
       aux: { channels: [{ id: "c1", name: "云雾 · Haiku 4.5", site: "yw", model: "claude-haiku-4-5" }, { id: "c2", name: "硅基流动", url: "https://api.sf.example/v1", model: "Qwen/Qwen3-8B" }, { id: "c3", name: "云雾 · Flash", site: "yw", model: "gemini-2.5-flash" }], use: {} } };
     ctx.getChatCompletionModel = () => window.__mock.live.custom_model;
     window.__sent = [];
@@ -165,7 +165,7 @@ try {
       presetToGeneratePayload: (_p, _o, params) => ({ ...params }),
       async sendRequest(payload) { window.__sent.push(payload); await new Promise((r) => setTimeout(r, 400)); return payload.stream ? async function* () { yield { text: "Hi" }; } : { content: "Hi" }; }
     };
-    window.__mcdonalds.open("aux");
+    window.__presetAtelier.open("aux");
   });
   await ap.waitForTimeout(400);
   assert.equal(await ap.locator(".pa-aux-row[data-use]").count(), 2, "两张功能卡各有模型框");
@@ -245,22 +245,22 @@ try {
   // ⑤ 「更多」四页：手机、平板宽度，素白、夜雾下都不横向溢出、无报错；方案分组是就地滑动槽
   for (const [w, h] of [[390, 844], [1180, 820]]) for (const theme of ["su", "night"]) {
     const mp = await open(w, h, w < 760);
-    await mp.evaluate((theme) => { const c = window.SillyTavern.getContext(); c.extensionSettings.mcdonalds = { theme, schemes: [{ id: "s1", name: "旧文风", preset: window.__mock.names[0], scope: "all", states: {}, groupStates: {} }] }; }, theme);
+    await mp.evaluate((theme) => { const c = window.SillyTavern.getContext(); c.extensionSettings.presetAtelier = { theme, schemes: [{ id: "s1", name: "旧文风", preset: window.__mock.names[0], scope: "all", states: {}, groupStates: {} }] }; }, theme);
     for (const p of ["schemes", "clean", "health", "look"]) {
-      await mp.evaluate((p) => window.__mcdonalds.open("more", p), p);
+      await mp.evaluate((p) => window.__presetAtelier.open("more", p), p);
       await mp.waitForTimeout(p === "clean" || p === "health" ? 1200 : 400);
-      const o = await mp.evaluate((p) => { const s = document.querySelector(`[data-page=${p}] .pa-scroll`); return [s.scrollWidth, s.clientWidth, document.querySelector("#mcd-root .pa-shell").scrollWidth, window.innerWidth]; }, p);
+      const o = await mp.evaluate((p) => { const s = document.querySelector(`[data-page=${p}] .pa-scroll`); return [s.scrollWidth, s.clientWidth, document.querySelector("#pa-root .pa-shell").scrollWidth, window.innerWidth]; }, p);
       assert.ok(o[0] <= o[1] && o[2] <= o[3], `${p} ${theme} ${w}px 不横向溢出：${o.join(",")}`);
     }
     if (w === 390 && theme === "su") {
-      await mp.evaluate(() => window.__mcdonalds.open("more", "schemes"));
+      await mp.evaluate(() => window.__presetAtelier.open("more", "schemes"));
       await mp.waitForTimeout(300);
       assert.equal(await mp.locator("[data-page=schemes] .pa-seg [data-s=view]").count(), 3, "方案分组：角色卡 | 预设 | 人设");
       await mp.click("[data-s=view][data-v=preset]");
       await mp.waitForTimeout(350);
       const ink = await mp.evaluate(() => { const i = document.querySelector("[data-page=schemes] .pa-seg-ink").getBoundingClientRect(), b = document.querySelector("[data-s=view][data-v=preset]").getBoundingClientRect(); return Math.abs(i.left - b.left) + Math.abs(i.width - b.width); });
       assert.ok(ink <= 1, "滑块落在选中的分组上：" + ink);
-      await mp.evaluate(() => window.__mcdonalds.open("more", "look"));
+      await mp.evaluate(() => window.__presetAtelier.open("more", "look"));
       await mp.waitForTimeout(300);
       assert.equal(await mp.locator("[data-page=look] .pa-prefcard .pa-switch input").count(), 1, "设置偏好卡：防下拉开关（换聊天提示与推理格式已搬回方案页）");
       assert.match(await mp.locator("[data-page=look] .pa-setfoot").innerText(), /2\.\d+\.\d+/, "页脚写版本");

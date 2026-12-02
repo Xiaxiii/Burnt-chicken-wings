@@ -9,7 +9,7 @@ try {
   const page = await browser.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(URL);
-  await page.waitForFunction(() => document.getElementById('mcd-menu-entry'));
+  await page.waitForFunction(() => document.getElementById('pa-menu-entry'));
   // 模拟另一个扩展：加一项，并且始终把它挪回最下面
   await page.evaluate(() => {
     const menu = document.getElementById('extensionsMenu');
@@ -25,7 +25,7 @@ try {
   ]);
   assert.ok(lag !== null && lag < 500, `页面无响应（${lag}）`);
   assert.equal(await page.evaluate(() => document.getElementById('extensionsMenu').lastElementChild.id), 'other-entry');
-  assert.ok(await page.evaluate(() => document.getElementById('mcd-menu-entry').isConnected));
+  assert.ok(await page.evaluate(() => document.getElementById('pa-menu-entry').isConnected));
   assert.deepEqual(errors, []);
   console.log('魔棒菜单共存检查通过');
 } finally {

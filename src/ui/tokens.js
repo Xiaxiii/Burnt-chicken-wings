@@ -1,7 +1,7 @@
 // 2.12.6 token 数。用酒馆的分词器（跟着当前 API 和模型，和酒馆「总 Token 数量」同一个）数条目正文，不展开宏。
 // 按「分词器 + 正文」记在本浏览器，数过的不再数，换聊天、重开也不用重数；没数过的排队，同时最多 4 个，
 // 数完一批（约 0.15 秒）通知一次，页面就地改数字，不重画列表。
-var TK_KEY = "mcdonalds:tk";
+var TK_KEY = "presetAtelier:tk";
 var TK_PER_MODEL = 4000;
 var TK_MODELS = 3;
 var TK_PARALLEL = 4;
@@ -88,7 +88,7 @@ function tkPump() {
       tkDiskPut(model, hashStr(t), n);
     }).catch((e) => {
       if (model === tkS.model) tkS.failed.add(t);
-      console.warn("[麦当劳] 数 token 失败", e);
+      console.warn("[焦香鸡翅] 数 token 失败", e);
     }).finally(() => {
       tkS.running--;
       tkS.queued.delete(t);
@@ -103,7 +103,7 @@ function tkNotify() {
   tkS.notifyT = setTimeout(() => {
     tkS.notifyT = 0;
     for (const f of tkS.subs) {
-      try { f(); } catch (e) { console.warn("[麦当劳] 刷新 token 数失败", e); }
+      try { f(); } catch (e) { console.warn("[焦香鸡翅] 刷新 token 数失败", e); }
     }
   }, 150);
 }

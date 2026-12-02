@@ -1,4 +1,4 @@
-// 2.15.7 体检页（新手版）：四块固定骨架 + 40 条等宽卡顿图 + 麦当劳工作线 + 固定 DOM 原地更新（≤ 2 ms）
+// 2.15.7 体检页（新手版）：四块固定骨架 + 40 条等宽卡顿图 + 焦香鸡翅工作线 + 固定 DOM 原地更新（≤ 2 ms）
 // 数据采集和判定逻辑沿用 maintenance/diagnostics.js 与 maintenance/jank.js。
 
 // ---- 2.15.7 纯计算与格式化函数（供单测与渲染共用，不碰 DOM）
@@ -141,7 +141,7 @@ function mdlPickDefaultBucket(buckets) {
   return best >= 0 ? best : buckets.length - 1;
 }
 
-function mdlHealthVerdict({ name = "麦当劳", mode = "loaf", jankCount = 0, mdlBlameCount = 0, ownMaxMs = 0, startupMs = null, startupBytes = 0 } = {}) {
+function mdlHealthVerdict({ name = "焦香鸡翅", mode = "loaf", jankCount = 0, mdlBlameCount = 0, ownMaxMs = 0, startupMs = null, startupBytes = 0 } = {}) {
   const mdlIssue = mdlBlameCount > 0 || ownMaxMs >= 50;
   let statusKind = "good";
   let statusText = "运行正常";
@@ -777,7 +777,7 @@ function mountHealth(sec, { goClean } = {}) {
   let lastLivePaint = 0;
   function isPageActive() {
     if (!sec.isConnected || sec.hidden || document.hidden) return false;
-    const root = sec.closest("#mcd-root");
+    const root = sec.closest("#pa-root");
     if (root && root.hidden) return false;
     if (document.body.classList.contains("is_generating")) return false;
     try { if (ctx()?.is_send_press) return false; } catch {}

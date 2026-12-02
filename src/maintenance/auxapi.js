@@ -1,4 +1,4 @@
-// 2.11.23 副 API：麦当劳自己的 AI 功能用哪个 API。2.11.24 起改成「渠道」：
+// 2.11.23 副 API：焦香鸡翅自己的 AI 功能用哪个 API。2.11.24 起改成「渠道」：
 // settings().aux = { channels: [渠道], use: { 用途: 渠道 id } }，用途没选渠道就跟随主 API（酒馆当前连接）。
 // 渠道两种：从主 API 的站点添加的 { id, name, site, keyId, model }，网址和密钥跟着站点；
 // 只在副 API 里用的 { id, name, url, secretId, model, models }（OpenAI 兼容），密钥存进酒馆密钥库，不进主 API 的站点列表。

@@ -12,7 +12,7 @@ const problems = [];
 const scan = (page, where) => page.evaluate((where) => {
   const W = innerWidth, out = [];
   if (document.documentElement.scrollWidth > W + 1) out.push(`页面横向滚动 ${document.documentElement.scrollWidth}>${W}`);
-  const root = document.getElementById("mcd-root");
+  const root = document.getElementById("pa-root");
   const sheet = [...document.querySelectorAll(".pa-sheet-mask:not(.pa-out)")].pop();
   const layer = sheet || root;
   const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden" && !e.closest("[hidden]"); };
@@ -67,12 +67,12 @@ for (const [label, w, h, mobile, fs] of sizes) {
   const page = await browser.newPage({ viewport: { width: w, height: h }, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1 });
   page.setDefaultTimeout(5000);
   const errs = []; page.on("pageerror", (e) => errs.push(e.message));
-  if (fs !== undefined) await page.addInitScript((v) => localStorage.setItem("mcdonalds:fontSize", String(v)), fs);
+  if (fs !== undefined) await page.addInitScript((v) => localStorage.setItem("presetAtelier:fontSize", String(v)), fs);
   await page.goto("http://127.0.0.1:8765/test/site/index.html");
-  await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
   await page.evaluate(() => {
     const ctx = window.SillyTavern.getContext();
-    ctx.extensionSettings.mcdonalds = { ...(ctx.extensionSettings.mcdonalds || {}), tkEach: true };
+    ctx.extensionSettings.presetAtelier = { ...(ctx.extensionSettings.presetAtelier || {}), tkEach: true };
     ctx.extensionSettings.regex = [{ id: "g1", scriptName: "一条名字很长很长很长很长很长很长很长的全局正则", findRegex: "/a/g", replaceString: "", placement: [2], disabled: false }];
   });
   const go = async (where, fn) => {
@@ -80,16 +80,16 @@ for (const [label, w, h, mobile, fs] of sizes) {
     catch (e) { problems.push(`${label} ${where}：打不开 ${e.message.split("\n")[0]}`); }
   };
   const esc = () => page.keyboard.press("Escape").then(() => page.waitForTimeout(300));
-  await go("条目", () => page.evaluate(() => window.__mcdonalds.open("organize")));
+  await go("条目", () => page.evaluate(() => window.__presetAtelier.open("organize")));
   if (w < 700) {
     await go("条目 ⋯", () => page.click("[data-page=organize] [data-tool=menu]"));
     await go("导入", () => page.locator(".pa-sheet-mask:not(.pa-out) .pa-pick-item", { hasText: "导入" }).click());
     await esc();
   }
-  await go("世界书", () => page.evaluate(() => window.__mcdonalds.open("books")));
+  await go("世界书", () => page.evaluate(() => window.__presetAtelier.open("books")));
   await go("世界书·打开", () => page.locator('.pa-bk-row[data-book="示例世界书"] .pa-name').click());
-  await go("正则", () => page.evaluate(() => window.__mcdonalds.open("rx")));
-  await go("文字大小", () => page.evaluate(() => window.__mcdonalds.open("more", "look")));
+  await go("正则", () => page.evaluate(() => window.__presetAtelier.open("rx")));
+  await go("文字大小", () => page.evaluate(() => window.__presetAtelier.open("more", "look")));
   if (errs.length) problems.push(`${label}：页面报错 ${errs[0]}`);
   await page.close();
 }

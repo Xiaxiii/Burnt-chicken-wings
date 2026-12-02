@@ -7,8 +7,8 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 }, devi
 const errs = [];
 page.on("pageerror", (e) => errs.push(e.message));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
-await page.evaluate(() => window.__mcdonalds.open("suture"));
+await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
+await page.evaluate(() => window.__presetAtelier.open("suture"));
 await page.waitForTimeout(600);
 const ok = (m) => console.log("✓", m);
 const kwOf = (t) => [...t].filter((c) => /[一-龥a-zA-Z]/.test(c)).slice(0, 2).join("");
@@ -38,12 +38,12 @@ await rows.first().click(); await page.waitForTimeout(200);
 assert.match(await page.locator(".pa-picked-n").innerText(), /已选 1 条/, "筛出来的条目直接点选");
 assert.equal(await page.inputValue(srcQ), kw, "点选后搜的词还在");
 await page.locator(srcQ).blur(); await page.waitForTimeout(200);
-assert.equal(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.sutureQuery), undefined, "搜的词不写进设置");
+assert.equal(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.sutureQuery), undefined, "搜的词不写进设置");
 await page.screenshot({ path: S + "ss-1-src.png" });
 ok("来源：列表上方直接搜，点了就选");
 
 // 2.12.17 切页签回来：词还在，搜索框展开（面板开着时记在内存里）
-await page.evaluate(() => window.__mcdonalds.open("organize")); await page.evaluate(() => window.__mcdonalds.open("suture")); await page.waitForTimeout(300);
+await page.evaluate(() => window.__presetAtelier.open("organize")); await page.evaluate(() => window.__presetAtelier.open("suture")); await page.waitForTimeout(300);
 assert.equal(await page.locator(srcQ).isVisible(), true);
 assert.equal(await page.inputValue(srcQ), kw);
 ok("切页签回来，搜索框和词都在");
@@ -76,7 +76,7 @@ ok("「取消」：清除并收起");
 await page.click('[data-sw="src"]'); await page.waitForTimeout(150);
 await page.click("[data-st=srcsearch]"); await page.fill(srcQ, kw); await page.waitForTimeout(400);
 await page.click('.pa-top [data-g="close"]'); await page.waitForTimeout(400);
-await page.evaluate(() => window.__mcdonalds.open("suture")); await page.waitForTimeout(400);
+await page.evaluate(() => window.__presetAtelier.open("suture")); await page.waitForTimeout(400);
 assert.equal(await page.locator(srcQ).isVisible(), false, "重开面板后搜索框收起");
 assert.equal(await page.locator(".pa-src-list .pa-row").count(), before, "重开面板后列表不按旧词筛");
 ok("关掉面板再打开：搜的词清空");

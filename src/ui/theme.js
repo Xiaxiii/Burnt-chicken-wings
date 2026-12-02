@@ -126,23 +126,23 @@ function hostForcesText(root) {
   return forced;
 }
 function guardRules() {
-  if (document.getElementById("mcd-guard-style")) return;
-  const sheet = document.getElementById("mcd-style")?.sheet;
+  if (document.getElementById("pa-guard-style")) return;
+  const sheet = document.getElementById("pa-style")?.sheet;
   if (!sheet) return;
-  const out = ["#mcd-root.pa-guard :where(b, strong, p, span, label, small, em, i, details, summary, li, dt, dd, div, h1, h2, h3, h4, h5, a, code, pre, td, th, article, header, section) { color: inherit !important; -webkit-text-fill-color: currentColor !important; }"];
+  const out = ["#pa-root.pa-guard :where(b, strong, p, span, label, small, em, i, details, summary, li, dt, dd, div, h1, h2, h3, h4, h5, a, code, pre, td, th, article, header, section) { color: inherit !important; -webkit-text-fill-color: currentColor !important; }"];
   const walk = (rules, wrap) => {
     for (const rule of rules) {
       const at = rule instanceof CSSMediaRule ? "@media" : typeof CSSSupportsRule !== "undefined" && rule instanceof CSSSupportsRule ? "@supports" : "";
       if (at) { walk(rule.cssRules, (t) => wrap(`${at} ${rule.conditionText} { ${t} }`)); continue; }
       const sel = rule.selectorText, color = rule.style?.getPropertyValue("color");
-      if (!sel || !color || !sel.includes("#mcd-root")) continue;
+      if (!sel || !color || !sel.includes("#pa-root")) continue;
       const fill = rule.style.getPropertyValue("-webkit-text-fill-color") || "currentColor";
-      out.push(wrap(`${sel.replaceAll("#mcd-root", "#mcd-root.pa-guard")} { color: ${color} !important; -webkit-text-fill-color: ${fill} !important; }`));
+      out.push(wrap(`${sel.replaceAll("#pa-root", "#pa-root.pa-guard")} { color: ${color} !important; -webkit-text-fill-color: ${fill} !important; }`));
     }
   };
   walk(sheet.cssRules, (t) => t);
   const style = document.createElement("style");
-  style.id = "mcd-guard-style";
+  style.id = "pa-guard-style";
   style.textContent = out.join("\n");
   document.head.append(style);
   if (typeof cleanups !== "undefined") cleanups.push(() => style.remove());
@@ -281,7 +281,7 @@ async function applyBackground(root) {
     root.style.setProperty("--pa-bg-veil", `rgba(${tint.r}, ${tint.g}, ${tint.b}, ${veil})`);
     root.classList.add("pa-has-bg");
   } catch (e) {
-    console.warn("[麦当劳] 背景图读取失败", e);
+    console.warn("[焦香鸡翅] 背景图读取失败", e);
     root.classList.remove("pa-has-bg");
   }
 }
@@ -400,7 +400,7 @@ function bindThemeCards(box, after) {
     themePrefs();
     settings().theme = b.dataset.themeId;
     saveSettings();
-    const root = document.getElementById("mcd-root");
+    const root = document.getElementById("pa-root");
     switchThemeWithFx(root, () => applyTheme(root));
     box.querySelectorAll("[data-theme-id]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     after?.();
@@ -411,7 +411,7 @@ function bindThemeCards(box, after) {
     themePrefs();
     settings().followSystem = t.checked;
     saveSettings();
-    const root = document.getElementById("mcd-root");
+    const root = document.getElementById("pa-root");
     switchThemeWithFx(root, () => applyTheme(root));
     box.innerHTML = themeCards();
     box.querySelector("[data-follow-system]")?.focus({ preventScroll: true });
@@ -429,7 +429,7 @@ function bgPanel() {
     </div>`;
 }
 function bindBgPanel(box, rerender) {
-  const root = () => document.getElementById("mcd-root");
+  const root = () => document.getElementById("pa-root");
   box.addEventListener("change", async (e) => {
     const t = e.target.closest("[data-bg]");
     if (!t) return;
@@ -475,7 +475,7 @@ function bindBgPanel(box, rerender) {
 }
 // 1.5.0 文字大小。每台设备单独记（手机和平板常常想要不同的大小），存在本浏览器
 // 2.12.6 改成七档滑杆（同 iOS「更大字体」），第四档是标准；以前存的「小 / 标准 / 大」对应第二、四、六档
-var FS_KEY = "mcdonalds:fontSize";
+var FS_KEY = "presetAtelier:fontSize";
 var FS_STEPS = [0.85, 0.9, 0.95, 1, 1.06, 1.12, 1.2];
 var FS_MIN = 85;
 var FS_MAX = 125;
@@ -520,7 +520,7 @@ function bindFontSize(box) {
   const setPct = (p, r) => {
     const pct = Math.max(FS_MIN, Math.min(FS_MAX, Math.round(Number(p) || FS_STD_PCT)));
     try { localStorage.setItem(FS_KEY, String(pct)); } catch {}
-    applyFontSize(document.getElementById("mcd-root"), pct);
+    applyFontSize(document.getElementById("pa-root"), pct);
     if (r) {
       r.value = String(pct);
       r.setAttribute("aria-valuetext", fsText(pct));

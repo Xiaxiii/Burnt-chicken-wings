@@ -57,7 +57,7 @@ test("mdlBuildBuckets builds exactly 40 buckets with beforeOpen, heat levels, an
   const events = [
     { at: 10 * 60000, ms: 85, byMdl: false, owners: ["酒馆本身"], own: [] },
     { at: 15 * 60000, ms: 160, byMdl: false, owners: ["扩展A"], own: [] },
-    { at: 19.5 * 60000, ms: 240, byMdl: true, owners: ["麦当劳"], own: ["刷新"] }
+    { at: 19.5 * 60000, ms: 240, byMdl: true, owners: ["焦香鸡翅"], own: ["刷新"] }
   ];
   const work = [{ start: 19.4 * 60000, end: 19.6 * 60000, ms: 4, label: "显示页面：体检" }];
   const buckets = mdlBuildBuckets(events, work, start, now, openedAt);
@@ -75,11 +75,11 @@ test("mdlBuildBuckets builds exactly 40 buckets with beforeOpen, heat levels, an
   assert.equal(mdlJankLevel(100), 2);
   assert.equal(mdlJankLevel(200), 3);
 
-  const dBefore = mdlBucketDetail(buckets[0], now, "麦当劳");
+  const dBefore = mdlBucketDetail(buckets[0], now, "焦香鸡翅");
   assert.equal(dBefore.main, "该时段酒馆尚未启动");
-  const dPeak = mdlBucketDetail(buckets[39], now, "麦当劳");
+  const dPeak = mdlBucketDetail(buckets[39], now, "焦香鸡翅");
   assert.match(dPeak.main, /卡顿 1 次，最长 240 ms/);
-  assert.equal(dPeak.sub, "麦当劳参与此次处理");
+  assert.equal(dPeak.sub, "焦香鸡翅参与此次处理");
 
   // 5000 events + 5000 work entries must stay fast (O(N+M+40))
   const manyEv = Array.from({ length: 5000 }, (_, i) => ({ at: start + i * 360, ms: 60 + (i % 180), byMdl: false }));
@@ -91,9 +91,9 @@ test("mdlBuildBuckets builds exactly 40 buckets with beforeOpen, heat levels, an
   assert.ok(dt < 30, `Expected single-pass bucketing of 10k items < 30ms, got ${dt.toFixed(2)}ms`);
 });
 
-test("mdlHealthVerdict judges page status solely by 麦当劳 and applies row thresholds", () => {
+test("mdlHealthVerdict judges page status solely by 焦香鸡翅 and applies row thresholds", () => {
   const calmOtherJank = mdlHealthVerdict({
-    name: "麦当劳",
+    name: "焦香鸡翅",
     mode: "loaf",
     jankCount: 12,
     mdlBlameCount: 0,
@@ -103,13 +103,13 @@ test("mdlHealthVerdict judges page status solely by 麦当劳 and applies row th
   });
   assert.equal(calmOtherJank.statusKind, "good");
   assert.equal(calmOtherJank.statusText, "运行正常");
-  assert.equal(calmOtherJank.headline, "检测到 12 次卡顿，非麦当劳引起");
+  assert.equal(calmOtherJank.headline, "检测到 12 次卡顿，非焦香鸡翅引起");
   assert.equal(calmOtherJank.startupStatus.text, "正常");
   assert.equal(calmOtherJank.dataStatus.text, "正常");
   assert.equal(calmOtherJank.ownStatus.text, "正常");
 
   const ownProblem = mdlHealthVerdict({
-    name: "麦当劳",
+    name: "焦香鸡翅",
     mode: "loaf",
     jankCount: 2,
     mdlBlameCount: 1,

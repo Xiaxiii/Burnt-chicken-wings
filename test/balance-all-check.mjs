@@ -45,18 +45,18 @@ try {
     r.fulfill({ json: { balance_infos: [{ currency: 'CNY', total_balance: '12.5' }] }, headers: cors });
   });
   await page.goto('http://127.0.0.1:8765/test/site/index.html');
-  await page.waitForFunction(() => window.__mcdonalds?.open);
+  await page.waitForFunction(() => window.__presetAtelier?.open);
   await page.evaluate(async () => {
     const sec = await import('/test/site/scripts/secrets.js');
     sec.secret_state.api_key_custom.push({ id: 'k1', value: '-k1', active: true }, { id: 'k2', value: '-k2', active: false }, { id: 'k3', value: '-k3', active: false });
-    window.SillyTavern.getContext().extensionSettings.mcdonalds = { sites: [
+    window.SillyTavern.getContext().extensionSettings.presetAtelier = { sites: [
       { id: 's1', name: '月栖', source: 'custom', url: 'https://example.com/v1', model: 'm', models: [], secretId: 'k1', keyMask: 'sk-…k1' },
       { id: 's2', name: '梧桐', source: 'custom', url: 'https://b.example.com/v1', keyId: 'g1', keys: [
         { id: 'g1', name: '按次', secretId: 'k2', model: 'x' }, { id: 'g2', name: '按量', secretId: 'k3', model: 'y' }] },
       { id: 's3', name: '深海', source: 'deepseek', url: '', model: 'deepseek-chat', models: [], secretId: 'k4' },
       { id: 's4', name: '空站', source: 'custom', url: 'https://c.example.com/v1', model: 'm', models: [], secretId: null },
       { id: 's5', name: '克劳德', source: 'claude', url: '', model: 'c', models: [], secretId: 'k9' }], activeSiteId: 's1' };
-    window.__mcdonalds.open('conn');
+    window.__presetAtelier.open('conn');
   });
   const row = (name) => page.locator('.pa-plan-sites .pa-site', { hasText: name }).first();
   const btn = page.locator('.pa-plan-sites [data-a=balall]');

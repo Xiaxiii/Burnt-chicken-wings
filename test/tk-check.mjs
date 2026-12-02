@@ -13,10 +13,10 @@ const errs = [];
 page.on("pageerror", (e) => errs.push(e.message));
 const boot = async () => {
   await page.goto("http://127.0.0.1:8765/test/site/index.html");
-  await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
 };
 await boot();
-await page.evaluate(() => localStorage.removeItem("mcdonalds:tk"));
+await page.evaluate(() => localStorage.removeItem("presetAtelier:tk"));
 // 按酒馆的规则独立算一遍：条目自己开着、不是系统位置、正文不空；测试页的分词器按字数算
 const expected = () => page.evaluate(() => {
   const live = window.__mock.live;
@@ -35,7 +35,7 @@ const totalText = () => page.$eval("[data-tktotal]", (b) => b.textContent);
 const totalNum = async () => Number((await totalText()).replace(/[^\d]/g, ""));
 const waitDone = () => page.waitForFunction(() => /^共 [\d,]+ tk$/.test(document.querySelector("[data-tktotal]")?.textContent || ""), null, { timeout: 8000 });
 
-await page.evaluate(() => window.__mcdonalds.open("organize"));
+await page.evaluate(() => window.__presetAtelier.open("organize"));
 await waitDone();
 const want = await expected();
 assert.ok(want > 0);
@@ -57,7 +57,7 @@ await expandAll(page);
 await page.waitForTimeout(300);
 assert.strictEqual(await page.$eval("[data-tkeye]", (b) => b.getAttribute("aria-pressed")), "true");
 assert.ok(!/inset/.test(await dot("boxShadow")) && (await dot("backgroundColor")) !== "rgba(0, 0, 0, 0)", "开时圆点是实心");
-assert.strictEqual(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.tkEach), true, "记住开关");
+assert.strictEqual(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.tkEach), true, "记住开关");
 const g = await page.$eval(".pa-list .pa-group", (sec) => {
   const head = sec.querySelector(":scope > .pa-ghead"), r = (x) => x.getBoundingClientRect();
   return {
@@ -130,20 +130,20 @@ console.log("✓ 世界书列表、条目页显示 token 数，页签行写常�
 // 重开：从本浏览器的记录读，不再数
 await page.waitForTimeout(1000);
 await boot();
-await page.evaluate(() => window.__mcdonalds.open("organize"));
+await page.evaluate(() => window.__presetAtelier.open("organize"));
 await waitDone();
 assert.strictEqual(await totalNum(), want);
 assert.ok(!(await page.evaluate(() => window.__tkCalls)), "重开后不再数：" + await page.evaluate(() => window.__tkCalls));
 console.log("✓ 数过的记在本浏览器，重开不用重数");
 
 // 换分词模型：重数
-await page.evaluate(() => { window.SillyTavern.getContext().getTokenizerModel = () => "gpt-4o"; window.__mcdonalds.open("organize"); });
+await page.evaluate(() => { window.SillyTavern.getContext().getTokenizerModel = () => "gpt-4o"; window.__presetAtelier.open("organize"); });
 await waitDone();
 assert.ok(await page.evaluate(() => window.__tkCalls) > 0, "换了分词模型后重数");
 console.log("✓ 换分词模型后重数");
 
 // 没有分词器（旧版酒馆）：不显示，菜单里也没有
-await page.evaluate(() => { delete window.SillyTavern.getContext().getTokenCountAsync; window.__mcdonalds.open("organize"); });
+await page.evaluate(() => { delete window.SillyTavern.getContext().getTokenCountAsync; window.__presetAtelier.open("organize"); });
 await page.waitForTimeout(200);
 assert.ok(await page.locator(".pa-tkbar").isHidden(), "没有分词器时不显示合计");
 await page.click("[data-page=organize] [data-tool=menu]");
@@ -153,17 +153,17 @@ console.log("✓ 酒馆没有分词器时不显示");
 
 // 文字大小：2.13.0 起 85%–125% 无级滑杆，拖动时面板立即变；旧设置「大」是 112%，旧的档位号照旧换算
 await boot();
-await page.evaluate(() => window.__mcdonalds.open("more", "look"));
+await page.evaluate(() => window.__presetAtelier.open("more", "look"));
 await page.waitForTimeout(300);
 const range = page.locator('.pa-fs input[type="range"]');
 assert.strictEqual(await range.inputValue(), "100", "默认 100%（标准）");
-const k = () => page.evaluate(() => getComputedStyle(document.getElementById("mcd-root")).getPropertyValue("--pa-k").trim());
-const fsPx = () => page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("mcd-root")).fontSize));
+const k = () => page.evaluate(() => getComputedStyle(document.getElementById("pa-root")).getPropertyValue("--pa-k").trim());
+const fsPx = () => page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("pa-root")).fontSize));
 const std = await fsPx();
 await range.fill("90");
 assert.strictEqual(await k(), "0.90");
 assert.ok(await fsPx() < std, "调小后面板字号变小");
-assert.strictEqual(await page.evaluate(() => localStorage.getItem("mcdonalds:fontSize")), "90");
+assert.strictEqual(await page.evaluate(() => localStorage.getItem("presetAtelier:fontSize")), "90");
 assert.strictEqual(await range.getAttribute("aria-valuetext"), "90%");
 assert.match(await page.$eval(".pa-fs-note", (x) => x.textContent), /^90%/);
 assert.strictEqual(await page.locator(".pa-fs-reset").isVisible(), true, "不是标准时显示「恢复标准」");
@@ -173,18 +173,18 @@ await page.keyboard.press("ArrowRight");
 assert.strictEqual(await k(), "0.91", "键盘左右键一次 1%");
 await page.click(".pa-fs-reset");
 assert.strictEqual(await range.inputValue(), "100");
-await page.evaluate(() => localStorage.setItem("mcdonalds:fontSize", "l"));
+await page.evaluate(() => localStorage.setItem("presetAtelier:fontSize", "l"));
 await boot();
-await page.evaluate(() => window.__mcdonalds.open("more", "look"));
+await page.evaluate(() => window.__presetAtelier.open("more", "look"));
 await page.waitForTimeout(300);
 assert.strictEqual(await range.inputValue(), "112", "旧设置「大」是 112%");
 assert.strictEqual(await k(), "1.12");
-await page.evaluate(() => localStorage.setItem("mcdonalds:fontSize", "1"));
+await page.evaluate(() => localStorage.setItem("presetAtelier:fontSize", "1"));
 await boot();
-await page.evaluate(() => window.__mcdonalds.open("more", "look"));
+await page.evaluate(() => window.__presetAtelier.open("more", "look"));
 await page.waitForTimeout(300);
 assert.strictEqual(await range.inputValue(), "90", "旧的第二档是 90%");
-await page.evaluate(() => localStorage.removeItem("mcdonalds:fontSize"));
+await page.evaluate(() => localStorage.removeItem("presetAtelier:fontSize"));
 console.log("✓ 文字大小无级滑杆，拖动即变，旧设置照旧");
 
 assert.deepStrictEqual(errs, []);

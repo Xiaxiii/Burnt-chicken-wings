@@ -187,7 +187,7 @@ function dropOwnBookEntries(lore) {
 }
 function bindCharBooks(on, et2) {
   dropKeptBooks();
-  if (et2?.WORLDINFO_ENTRIES_LOADED) on(et2.WORLDINFO_ENTRIES_LOADED, (lore) => { try { dropOwnBookEntries(lore); } catch (e) { console.warn("[麦当劳] 跳过角色卡世界书失败", e); } });
+  if (et2?.WORLDINFO_ENTRIES_LOADED) on(et2.WORLDINFO_ENTRIES_LOADED, (lore) => { try { dropOwnBookEntries(lore); } catch (e) { console.warn("[焦香鸡翅] 跳过角色卡世界书失败", e); } });
 }
 
 // ---- 正则：全局、角色卡、预设三处，开关写回各自的地方
@@ -231,7 +231,7 @@ function noteRegexDisplay(rule) {
 async function flushChatReload() {
   if (!pendingChatReload) return;
   pendingChatReload = false;
-  try { await ctx().reloadCurrentChat?.(); } catch (e) { console.warn("[麦当劳] 重新载入聊天失败", e); }
+  try { await ctx().reloadCurrentChat?.(); } catch (e) { console.warn("[焦香鸡翅] 重新载入聊天失败", e); }
 }
 function setGlobalRegexOn(i, on) {
   const rule = globalRegexList()[i];
@@ -360,7 +360,7 @@ function refreshNativeRegex() {
     const ev = c.eventTypes || c.event_types || {};
     const key = Object.keys(ev).find((k) => /^REGEX_SCRIPTS?_(UPDATED|CHANGED)$/.test(k));
     if (key) c.eventSource?.emit?.(ev[key]);
-  } catch (e) { console.warn("[麦当劳] 刷新酒馆正则列表失败", e); }
+  } catch (e) { console.warn("[焦香鸡翅] 刷新酒馆正则列表失败", e); }
 }
 // 2.12.17 新建、复制正则：插到 at（省略时放最后）
 function insertGlobalRegex(rule, at) {

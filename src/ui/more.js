@@ -45,7 +45,7 @@ function mountLook(page, { goBackup } = {}) {
     settings().noPullRefresh = e.target.checked;
     saveSettings();
     applyPullGuard();
-    const other = document.querySelector("#mcd-settings [data-opt=noPullRefresh]");
+    const other = document.querySelector("#pa-settings [data-opt=noPullRefresh]");
     if (other) other.checked = e.target.checked;
   });
   page.addEventListener("click", async (e) => {
@@ -58,7 +58,7 @@ function mountLook(page, { goBackup } = {}) {
     settings().appName = v && v !== DEFAULT_APP_NAME ? v : "";
     saveSettings();
     refreshAppName();
-    const row = document.querySelector("#mcd-settings .pa-set-namerow");
+    const row = document.querySelector("#pa-settings .pa-set-namerow");
     if (row) row.innerHTML = nameRowHtml();
   });
   let renderOpts = null;

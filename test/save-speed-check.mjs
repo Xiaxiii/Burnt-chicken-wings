@@ -14,7 +14,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(URL);
-  await page.waitForFunction(() => window.__mcdonalds?.open);
+  await page.waitForFunction(() => window.__presetAtelier?.open);
   await page.evaluate(({ preset, NAME }) => {
     const m = window.__mock;
     m.names.splice(0, m.names.length, NAME);
@@ -36,7 +36,7 @@ try {
     window.__toasts = [];
     const log = console.log;
     console.log = (...x) => { window.__toasts.push(x.join(' ')); return log(...x); };
-    window.__mcdonalds.open('organize');
+    window.__presetAtelier.open('organize');
   }, { preset, NAME });
   const toggle = (i) => page.evaluate((i) => document.querySelectorAll('[data-act=toggle]')[i].click(), i);
   const calls = () => page.evaluate(() => window.__sv.calls.length);
@@ -81,12 +81,12 @@ try {
 
   // 不改预设的页面（世界书、连接）不显示预设的保存状态、撤销、备份
   for (const k of ['books', 'conn', 'clean']) {
-    await page.evaluate((k) => window.__mcdonalds.open(k), k);
+    await page.evaluate((k) => window.__presetAtelier.open(k), k);
     await page.waitForTimeout(250); // 2.15.0 保存栏收起时先淡出（160ms），不硬切
     assert.equal(await page.locator('.pa-savebar').isHidden(), true, `「${k}」页不显示预设的保存栏`);
   }
   assert.equal(await page.locator('[data-g=backups]').isHidden(), true, '清理页不显示页头备份按钮');
-  await page.evaluate(() => window.__mcdonalds.open('organize'));
+  await page.evaluate(() => window.__presetAtelier.open('organize'));
   assert.equal(await page.locator('[data-g=backups]').isVisible(), true);
   ok('世界书、连接、清理页不显示预设的撤销；备份按钮跟着页面');
 
@@ -97,10 +97,10 @@ try {
   await release();
   await page.waitForFunction(() => /保存失败/.test(document.querySelector('.pa-dirty-text')?.textContent || '') && !document.querySelector('[data-g=undo]').hidden);
   assert.equal(await page.locator('[data-g=save]').isVisible(), true, '保存失败后显示重试保存');
-  await page.evaluate(() => window.__mcdonalds.open('conn'));
+  await page.evaluate(() => window.__presetAtelier.open('conn'));
   assert.equal(await page.locator('.pa-savebar').isVisible(), true, '保存失败时别的页面也看得到');
   assert.equal(await page.locator('[data-g=undo]').isHidden(), true, '别的页面不显示预设的撤销');
-  await page.evaluate(() => window.__mcdonalds.open('organize'));
+  await page.evaluate(() => window.__presetAtelier.open('organize'));
   ok('保存失败：重试保存出现，别的页面也提示，修改留在草稿里');
 
   // 网络恢复后点「重试保存」

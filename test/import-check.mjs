@@ -16,7 +16,7 @@ await page.route("**/api/presets/save", async (r) => {
   await r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ name: body.name }) });
 });
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
-await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
 // 提示记下来（测试页没有 toastr）
 await page.evaluate(() => { window.__toasts = []; window.toastr = Object.fromEntries(["success", "info", "warning", "error"].map((k) => [k, (m) => { window.__toasts.push(`${k}:${m}`); return { on() {} }; }])); });
 // 和酒馆一样：预设名称表是同一个对象，存新预设时往里加名字（测试页默认每次按名字数组重新生成）
@@ -28,7 +28,7 @@ await page.evaluate(() => {
     return { presets: m.presets, preset_names: pn };
   } });
 });
-await page.evaluate(() => window.__mcdonalds.open("organize"));
+await page.evaluate(() => window.__presetAtelier.open("organize"));
 await page.waitForTimeout(400);
 const top = ".pa-sheet-mask:not(.pa-out)";
 const json = (name, data) => ({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)) });

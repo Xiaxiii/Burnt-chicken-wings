@@ -24,9 +24,9 @@ test("theme transition is locked exclusively to 静谧呼吸 (dawn, 600ms)", () 
 test("panel and settings font sizes are locked against host --mainFontSize and iOS text scaling", () => {
   const css = fs.readFileSync(path.join(process.cwd(), "src/ui/style.css"), "utf8");
   assert.equal(css.includes("var(--mainFontSize"), false, "Must not inherit SillyTavern --mainFontSize");
-  assert.match(css, /#mcd-root#mcd-root\s*\{[^}]*--pa-base:\s*15px\s*!important;/s);
-  assert.match(css, /@media\s*\(max-width:\s*599px\)\s*\{\s*#mcd-root#mcd-root\s*\{\s*--pa-base:\s*14px\s*!important;/s);
-  assert.match(css, /#mcd-settings#mcd-settings\s*\{[^}]*font-size:\s*14px\s*!important;/s);
+  assert.match(css, /#pa-root#pa-root\s*\{[^}]*--pa-base:\s*15px\s*!important;/s);
+  assert.match(css, /@media\s*\(max-width:\s*599px\)\s*\{\s*#pa-root#pa-root\s*\{\s*--pa-base:\s*14px\s*!important;/s);
+  assert.match(css, /#pa-settings#pa-settings\s*\{[^}]*font-size:\s*14px\s*!important;/s);
   assert.match(css, /-webkit-text-size-adjust:\s*100%\s*!important;/);
   assert.match(css, /text-size-adjust:\s*100%\s*!important;/);
 });
@@ -49,7 +49,7 @@ test("bottom nav is finalized to Style 01 (灵动展开) with no leftover compar
   assert.equal(css.includes("pa-ns-grid"), false, "Temporary nav comparison gallery CSS should be removed");
   assert.equal(appSrc.includes("showPage("), false, "bindTabsDrag must not call undefined showPage()");
   assert.match(appSrc, /if\s*\(target\)\s*show\(target\);/, "bindTabsDrag must switch tabs via show(target)");
-  assert.match(css, /#mcd-root#mcd-root\s+\.pa-tabs\s+button\[aria-current="page"\]\s*\{[^}]*flex:\s*1\.75\s+1\s+0\s*!important;/s);
+  assert.match(css, /#pa-root#pa-root\s+\.pa-tabs\s+button\[aria-current="page"\]\s*\{[^}]*flex:\s*1\.75\s+1\s+0\s*!important;/s);
 });
 
 test("model family header font size sits at 13px between 11.5px and 14-15px items", () => {
@@ -76,7 +76,7 @@ test("adding API keys suppresses password-manager autofill and avoids unsolicite
 
 test("mobile bottom nav and sheets disable backdrop-filter readbacks to eliminate WebView jank", () => {
   const css = fs.readFileSync(path.join(process.cwd(), "src/ui/style.css"), "utf8");
-  assert.match(css, /#mcd-root#mcd-root\s+\.pa-tabs,[\s\S]*?#mcd-root#mcd-root\s+\.pa-sheet-mask,[\s\S]*?backdrop-filter:\s*none\s*!important;/);
+  assert.match(css, /#pa-root#pa-root\s+\.pa-tabs,[\s\S]*?#pa-root#pa-root\s+\.pa-sheet-mask,[\s\S]*?backdrop-filter:\s*none\s*!important;/);
 });
 
 test("suture source pane shows entry count and token stats, and preview group selector is wired", () => {
@@ -95,13 +95,13 @@ test("mobile keyboard, repair sheet, live header, jank bar, and schemes spacing 
   const cotSrc = fs.readFileSync(path.join(process.cwd(), "src/ui/cotview.js"), "utf8");
   const css = fs.readFileSync(path.join(process.cwd(), "src/ui/style.css"), "utf8");
   assert.ok(appSrc.includes("pa-kb-open"), "app.js must toggle pa-kb-open when mobile keyboard opens");
-  assert.match(css, /#mcd-root#mcd-root\.pa-kb-open\s+\.pa-tabs\s*\{[^}]*display:\s*none\s*!important;/s);
+  assert.match(css, /#pa-root#pa-root\.pa-kb-open\s+\.pa-tabs\s*\{[^}]*display:\s*none\s*!important;/s);
   assert.match(cotSrc, /title:\s*"修复变量问题"[^}]*cls:\s*"pa-sheet-repair"/);
   assert.doesNotMatch(cotSrc, /title:\s*"修复变量问题"[^}]*wide:\s*true/);
-  assert.match(css, /#mcd-root#mcd-root\s+\.pa-live\s+header\s+\.pa-live-resslot\s*\{[^}]*order:\s*10;[^}]*flex:\s*1\s+0\s+100%;/s);
+  assert.match(css, /#pa-root#pa-root\s+\.pa-live\s+header\s+\.pa-live-resslot\s*\{[^}]*order:\s*10;[^}]*flex:\s*1\s+0\s+100%;/s);
   assert.doesNotMatch(css, /button\.mdl-bar\.is-sel\s*\{[^}]*outline-offset:\s*2px/s);
   assert.match(css, /button\.mdl-bar\.is-sel\s*\{[^}]*box-shadow:\s*0\s+0\s+0\s+1\.5px\s+var\(--mdl-ink\)/s);
-  assert.match(css, /#mcd-root#mcd-root\s+\.pa-nowcard\s*\{[^}]*padding:\s*15px\s+16px;/s);
+  assert.match(css, /#pa-root#pa-root\s+\.pa-nowcard\s*\{[^}]*padding:\s*15px\s+16px;/s);
 });
 
 test("2.15.8 guards: in-panel toast, worldbook flash prevention, snug scope pill, and two-line scheme connection", () => {
@@ -109,14 +109,14 @@ test("2.15.8 guards: in-panel toast, worldbook flash prevention, snug scope pill
   const booksSrc = fs.readFileSync(path.join(process.cwd(), "src/ui/books.js"), "utf8");
   const schemesSrc = fs.readFileSync(path.join(process.cwd(), "src/ui/schemes.js"), "utf8");
   const css = fs.readFileSync(path.join(process.cwd(), "src/ui/style.css"), "utf8");
-  assert.ok(domSrc.includes("pa-toast-host") && domSrc.includes("pa-toast-"), "toast() must render in-panel pill toast when #mcd-root is visible");
+  assert.ok(domSrc.includes("pa-toast-host") && domSrc.includes("pa-toast-"), "toast() must render in-panel pill toast when #pa-root is visible");
   assert.ok(booksSrc.includes("suppressWorldSync") && booksSrc.includes("patchRowMeta"), "books.js must coalesce renders and patch meta in place");
   assert.ok(booksSrc.includes("applyMovedAndRender"), "books.js must perform single-pass render on move");
-  assert.match(css, /#mcd-root#mcd-root\s+\.pa-bk-sec\[data-sec="other"\]\s+\.pa-bk-row,\s*#mcd-root#mcd-root\s+\.pa-wbe-row\s*\{[^}]*content-visibility:\s*visible;/s);
-  assert.match(css, /#mcd-root#mcd-root:is\(\.pa-has-bg,\s*\.pa-glass\)\s+\.pa-bk-detail\s*\{[^}]*background:\s*transparent;/s);
-  assert.match(css, /#mcd-root#mcd-root\s+\.pa-bk-scoperow\s+\.pa-seg\s+button\s*\{[^}]*min-height:\s*26px\s*!important;/s);
+  assert.match(css, /#pa-root#pa-root\s+\.pa-bk-sec\[data-sec="other"\]\s+\.pa-bk-row,\s*#pa-root#pa-root\s+\.pa-wbe-row\s*\{[^}]*content-visibility:\s*visible;/s);
+  assert.match(css, /#pa-root#pa-root:is\(\.pa-has-bg,\s*\.pa-glass\)\s+\.pa-bk-detail\s*\{[^}]*background:\s*transparent;/s);
+  assert.match(css, /#pa-root#pa-root\s+\.pa-bk-scoperow\s+\.pa-seg\s+button\s*\{[^}]*min-height:\s*26px\s*!important;/s);
   assert.ok(schemesSrc.includes("pa-now-conn") && schemesSrc.includes("pa-now-site") && schemesSrc.includes("pa-now-model"), "schemes current state must split site name and small model name onto two lines");
-  assert.match(css, /#mcd-root#mcd-root\s+\.pa-scheme-now\s*\{[^}]*margin-bottom:\s*26px;/s);
+  assert.match(css, /#pa-root#pa-root\s+\.pa-scheme-now\s*\{[^}]*margin-bottom:\s*26px;/s);
 });
 
 test("2.15.9 guard: 合并新版 feature is completely removed while 搬到新版 remains intact", () => {

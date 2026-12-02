@@ -12,7 +12,7 @@ async function open(w, h, mobile = false) {
   page.on("pageerror", (e) => errs.push(e.message));
   page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errs.push(m.text()); });
   await page.goto("http://127.0.0.1:8765/test/site/index.html");
-  await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
   return page;
 }
 const prompt = (identifier, name, content) => ({ identifier, name, content, role: "system", injection_position: 0, injection_depth: 4 });
@@ -23,7 +23,7 @@ try {
     await page.evaluate((preset) => {
       const m = window.__mock; m.names.push("进度环"); m.presets.push(preset);
       m.live.preset_settings_openai = "进度环"; Object.assign(m.live, structuredClone(preset));
-      window.__mcdonalds.open("organize");
+      window.__presetAtelier.open("organize");
     }, fixture());
     await choose(page, "[data-page=organize] .pa-picker-slot .pa-namebtn", "进度环").catch(() => {});
     await page.waitForTimeout(300);
@@ -57,7 +57,7 @@ try {
     await page.evaluate(({ target, source }) => {
       const m = window.__mock; m.names.splice(0, m.names.length, "目标", "来源"); m.presets.splice(0, m.presets.length, target, source);
       m.live.preset_settings_openai = "目标"; Object.assign(m.live, structuredClone(target));
-      window.SillyTavern.getContext().extensionSettings.mcdonalds.sutureLayout = "split"; window.__mcdonalds.open("suture");
+      window.SillyTavern.getContext().extensionSettings.presetAtelier.sutureLayout = "split"; window.__presetAtelier.open("suture");
     }, { target, source });
     await choose(page, ".pa-src-name", "来源");
     await choose(page, ".pa-dst-picker .pa-namebtn", "目标");
@@ -95,7 +95,7 @@ try {
   // ③ 1180×820：检查 → 变量、回复左右两栏，没有裸复选框
   for (const k of ["vars", "reply"]) {
     const page = await open(1180, 820);
-    await page.evaluate((k) => window.__mcdonalds.open(k), k);
+    await page.evaluate((k) => window.__presetAtelier.open(k), k);
     await page.waitForTimeout(500);
     const cols = await page.evaluate((k) => {
       const [a, b] = [...document.querySelectorAll(k === "vars" ? "[data-page=vars] .pa-vcol" : "[data-page=reply] .pa-rcol")].map((x) => x.getBoundingClientRect());
@@ -120,7 +120,7 @@ try {
   // ④ 1180×820：世界书条目在右边编辑栏里就地打开，书目和条目列表都还在
   {
     const page = await open(1180, 820);
-    await page.evaluate(() => window.__mcdonalds.open("books"));
+    await page.evaluate(() => window.__presetAtelier.open("books"));
     await page.waitForTimeout(500);
     await page.locator(".pa-bk-list .pa-bk-row").first().click();
     await page.waitForSelector(".pa-bk-detail .pa-wbe-row");

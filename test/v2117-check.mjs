@@ -11,16 +11,16 @@ try {
   const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();
   page.on("pageerror", (e) => errs.push(e.message));
   await page.goto("http://127.0.0.1:8765/test/site/index.html");
-  await page.waitForFunction(() => window.__mcdonalds?.open, null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
 
   // 2.12.25 两个选项搬回方案页，设置页不再有
-  await page.evaluate(() => window.__mcdonalds.open("more", "look"));
+  await page.evaluate(() => window.__presetAtelier.open("more", "look"));
   await page.waitForTimeout(300);
   const look = page.locator("[data-page=look]");
   // 2.12.19 设置页改为白纸平铺：入口、配色、文字大小、背景图、偏好；版本在页脚
   assert.deepEqual(await look.locator(".pa-set-group").allTextContents(), ["入口", "配色", "文字大小", "背景图", "偏好"]);
   assert.equal(await look.locator(".pa-optgroup").count(), 0, "设置页不再放这两个选项");
-  await page.evaluate(() => window.__mcdonalds.open("more", "schemes"));
+  await page.evaluate(() => window.__presetAtelier.open("more", "schemes"));
   await page.waitForTimeout(300);
   const plan = page.locator("[data-page=schemes]");
   assert.equal(await plan.locator(".pa-optgroup .pa-switch input").count(), 2, "两个选项右边是开关");
@@ -33,7 +33,7 @@ try {
   ok("方案页：换聊天提示和推理格式跟随在选项卡里，右边是开关");
 
   // 世界书页：「＋」新建空白世界书
-  await page.evaluate(() => window.__mcdonalds.open("books"));
+  await page.evaluate(() => window.__presetAtelier.open("books"));
   await page.waitForTimeout(300);
   assert.equal(await page.locator(".pa-bk-row .pa-peek").count(), 0, "世界书行不再有眼睛按钮");
   await page.click("[data-page=books] [data-b=add]");
@@ -48,7 +48,7 @@ try {
   ok("世界书页「＋」：新建空白世界书并打开");
 
   // 正则页：「＋」新建到全局；编辑窗里复制一条
-  await page.evaluate(() => window.__mcdonalds.open("rx"));
+  await page.evaluate(() => window.__presetAtelier.open("rx"));
   await page.waitForTimeout(300);
   const nGlobal = () => page.evaluate(() => (window.SillyTavern.getContext().extensionSettings.regex || []).length);
   const n0 = await nGlobal();
@@ -75,7 +75,7 @@ try {
   ok("正则页「＋」新建到全局；编辑窗里复制一条");
 
   // 条目：底部胶囊里新建；编辑窗里复制、删除
-  await page.evaluate(() => window.__mcdonalds.open("organize"));
+  await page.evaluate(() => window.__presetAtelier.open("organize"));
   await page.waitForTimeout(400);
   await page.click("[data-page=organize] [data-tool=add]");
   await page.locator(`${top} .pa-pick-item`, { hasText: "新建条目" }).click();
@@ -111,7 +111,7 @@ try {
   await page.evaluate(() => {
     const m = window.__mock;
     m.names.push("另一个预设"); m.presets.push(structuredClone(m.presets[0]));
-    window.__mcdonalds.open("vars");
+    window.__presetAtelier.open("vars");
   });
   await page.waitForTimeout(300);
   assert.equal(await page.locator("[data-vf=snapshot]").isDisabled(), false, "正在用的预设可以读");

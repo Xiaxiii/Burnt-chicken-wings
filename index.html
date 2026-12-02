@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-  <title>麦当劳 — SillyTavern 预设与工作台</title>
+  <title>焦香鸡翅 — SillyTavern 预设与工作台</title>
   <meta name="description" content="整理预设、跨预设缝合、按角色卡切换世界书和正则、检查回复与思维链、连接与余额、方案、体检、预设清理。">
-  <meta property="og:title" content="麦当劳 — SillyTavern 预设与工作台">
+  <meta property="og:title" content="焦香鸡翅 — SillyTavern 预设与工作台">
   <meta property="og:description" content="整理预设、跨预设缝合、按角色卡切换世界书和正则、检查回复与思维链、连接与余额、方案、体检、预设清理。">
   <style>
     :root {
@@ -195,7 +195,7 @@
 <body>
   <div class="host-shell">
     <div class="host-bar">
-      <button type="button" class="host-open" id="open-mcd">打开麦当劳</button>
+      <button type="button" class="host-open" id="open-pa">打开焦香鸡翅</button>
     </div>
     <div id="extensions_settings2"></div>
     <div id="extensions_settings"></div>
@@ -430,12 +430,12 @@
       s.src = "/index.js?" + Date.now();
       s.onload = () => {
         setTimeout(() => {
-          document.getElementById("open-mcd")?.addEventListener("click", () => {
-            window.__mcdonalds?.open?.();
+          document.getElementById("open-pa")?.addEventListener("click", () => {
+            window.__presetAtelier?.open?.();
           });
           // Auto-open the panel on load for immediate preview
-          if (window.__mcdonalds?.open && !document.querySelector("#mcd-root:not([hidden])")) {
-            window.__mcdonalds.open();
+          if (window.__presetAtelier?.open && !document.querySelector("#pa-root:not([hidden])")) {
+            window.__presetAtelier.open();
           }
         }, 120);
       };

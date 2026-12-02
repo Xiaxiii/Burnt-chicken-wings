@@ -19,17 +19,17 @@ try {
   });
   await page.route('https://b.example.com/api/status', (r) => r.fulfill({ json: { success: true, data: { quota_per_unit: 500000 } }, headers: cors }));
   await page.goto('http://127.0.0.1:8765/test/site/index.html');
-  await page.waitForFunction(() => window.__mcdonalds?.open);
+  await page.waitForFunction(() => window.__presetAtelier?.open);
   await page.evaluate(async () => {
     const sec = await import('/test/site/scripts/secrets.js');
     sec.secret_state.api_key_custom.push({ id: 'k1', value: '-k1', active: true }, { id: 'k2', value: '-k2', active: false });
-    window.SillyTavern.getContext().extensionSettings.mcdonalds = { sites: [
+    window.SillyTavern.getContext().extensionSettings.presetAtelier = { sites: [
       { id: 's1', name: '月栖', source: 'custom', url: 'https://example.com/v1', model: 'm', models: [], secretId: 'k1' },
       { id: 's2', name: '梧桐', source: 'custom', url: 'https://b.example.com/v1', model: 'm', models: [], secretId: 'k2' },
       { id: 's3', name: '深海', source: 'deepseek', url: '', model: 'deepseek-chat', models: [], secretId: 'k4' }], activeSiteId: 's1' };
-    window.__mcdonalds.open('conn');
+    window.__presetAtelier.open('conn');
   });
-  const S = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds);
+  const S = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier);
   const vault = () => page.evaluate(async () => (await import('/test/site/scripts/secrets.js')).secret_state.api_key_custom.map((x) => ({ ...x })));
   const row = (name) => page.locator('.pa-plan-sites .pa-site', { hasText: name }).first();
   const sheet = (name) => page.locator(`.pa-sheet:has-text("编辑「${name}」")`);
@@ -75,7 +75,7 @@ try {
   await w.locator('[data-f=uid]').fill('10');
   await w.locator('.pa-btn-primary').click();
   await w.waitFor({ state: 'detached' });
-  await page.waitForFunction(() => window.SillyTavern.getContext().extensionSettings.mcdonalds.sites[1].acct?.uid === '10');
+  await page.waitForFunction(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.sites[1].acct?.uid === '10');
   assert.equal((await S()).sites[1].acct.secretId, s2.acct.secretId, '令牌留空时不改');
   await page.waitForFunction(() => /access token 无效|余额/.test(document.querySelector('.pa-plan-sites')?.textContent || ''));
   ok('再次编辑：令牌留空不改，只改用户 ID');
@@ -88,7 +88,7 @@ try {
   assert.match(await w.innerText(), /保存后停用/);
   await w.locator('.pa-btn-primary').click();
   await w.waitFor({ state: 'detached' });
-  await page.waitForFunction(() => !window.SillyTavern.getContext().extensionSettings.mcdonalds.sites[1].acct);
+  await page.waitForFunction(() => !window.SillyTavern.getContext().extensionSettings.presetAtelier.sites[1].acct);
   assert.ok(!(await vault()).some((x) => x.id === s2.acct.secretId), '停用后从密钥库删除');
   ok('编辑窗口里点「停用」并保存，删除令牌');
   assert.deepEqual(errors, []);

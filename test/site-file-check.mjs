@@ -10,15 +10,15 @@ try {
   const page = await browser.newPage({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, acceptDownloads: true });
   page.on("pageerror", (e) => errs.push(e.message));
   await page.goto("http://127.0.0.1:8765/test/site/index.html");
-  await page.waitForFunction(() => window.__mcdonalds?.open);
-  const S = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.mcdonalds);
+  await page.waitForFunction(() => window.__presetAtelier?.open);
+  const S = () => page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier);
   const vault = () => page.evaluate(async () => (await import("/test/site/scripts/secrets.js")).secret_state.api_key_custom.length);
   const toasts = () => page.evaluate(() => window.__toasts.splice(0));
   await page.evaluate(() => {
     window.__toasts = [];
     window.toastr = Object.fromEntries(["success", "info", "warning", "error"].map((k) => [k, (m) => window.__toasts.push(`${k}:${m}`)]));
-    window.SillyTavern.getContext().extensionSettings.mcdonalds = { sites: [], activeSiteId: null };
-    window.__mcdonalds.open("conn");
+    window.SillyTavern.getContext().extensionSettings.presetAtelier = { sites: [], activeSiteId: null };
+    window.__presetAtelier.open("conn");
   });
   await page.waitForTimeout(400);
   // 2.14.0 导出：点站点区的铅笔，在左侧展开的胶囊里点「导出」（没勾选站点时导出全部）
@@ -46,7 +46,7 @@ try {
     localStorage.setItem("presetAtelier:balance:default-user:custom\u0001https://a.example.com/v1\u0001jc-x", JSON.stringify([{ t: 1, bal: 99 }]));
     localStorage.setItem("presetAtelier:balance:default-user:custom\u0001https://a.example.com/v1\u0001jc-a", JSON.stringify(recs));
   }, jcRecs);
-  const mcdBal = (secretId, url = "https://a.example.com/v1") => page.evaluate(([sid, u]) => JSON.parse(localStorage.getItem(`mcdonalds:balance:default-user:custom\u0001${u}\u0001${sid}`) || "[]"), [secretId, url]);
+  const paBal = (secretId, url = "https://a.example.com/v1") => page.evaluate(([sid, u]) => JSON.parse(localStorage.getItem(`presetAtelier:balance:default-user:custom\u0001${u}\u0001${sid}`) || "[]"), [secretId, url]);
 
   // 1) 别处的写法：数组、baseUrl / apiKey、api_url + keys
   // 2.14.0 没有站点时不显示铅笔（导出、排序与删除都在铅笔里），空列表里照样能「从文件导入」
@@ -69,8 +69,8 @@ try {
   assert.deepEqual(b.keys.map((k) => [k.name, k.keyMask, !!k.secretId]), [["按次", "sk-…0001", true], ["按量", "sk-…0002", true]]);
   assert.equal(await vault(), 3);
   assert.match((await toasts()).join("|"), /新增 2 个/);
-  assert.deepEqual(await mcdBal(a.secretId), jcRecs, "接过焦香鸡翅里同一把密钥的余额记录，不接别的密钥的");
-  ok("导入时从焦香鸡翅接过对应密钥的余额记录");
+  assert.deepEqual(await paBal(a.secretId), jcRecs, "接过同源扩展里同一把密钥的余额记录，不接别的密钥的");
+  ok("导入时从同源扩展接过对应密钥的余额记录");
   ok("导入别处写法的文件：预览后新增两个站点，密钥存进密钥库");
 
   // 2) 导出（含密钥）
@@ -79,7 +79,7 @@ try {
   assert.match(dl.suggestedFilename(), /^api-sites-\d{8}-\d{4}\.json$/);
   const text = fs.readFileSync(await dl.path(), "utf8");
   const file = JSON.parse(text);
-  assert.equal(file.format, "麦当劳-站点");
+  assert.equal(file.format, "焦香鸡翅-站点");
   assert.deepEqual(file.sites.map((x) => [x.name, x.url, x.keys.map((k) => k.key).join(",")]), [["A站", "https://a.example.com/v1", "sk-aaaa1111"], ["B站", "https://b.example.com/v1/", "sk-bbbb0001,sk-bbbb0002"]]);
   assert.deepEqual(file.sites[0].keys[0].balance, jcRecs, "导出带余额记录");
   assert.equal(file.sites[1].keys[0].balance, undefined, "没有记录的密钥不写");
@@ -96,7 +96,7 @@ try {
   ok("再导入：更新已有站点，不重复存密钥");
 
   // 4) 站点丢了密钥（如更新后要重填）：导入补回来
-  await page.evaluate(() => { const x = window.SillyTavern.getContext().extensionSettings.mcdonalds.sites[0]; x.secretId = null; x.keyMask = ""; });
+  await page.evaluate(() => { const x = window.SillyTavern.getContext().extensionSettings.presetAtelier.sites[0]; x.secretId = null; x.keyMask = ""; });
   await importFile("back.json", text);
   await page.click(".pa-sheet-actions >> text=导入"); await page.waitForTimeout(400);
   s = await S();
@@ -139,7 +139,7 @@ try {
   ok("导出带分类；选「不含密钥」时文件里没有密钥");
 
   // 2.11.2 本浏览器没有留底、酒馆又不允许读回密钥（allowKeysExposure 为 false）：提示原因和改法
-  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("mcdonalds:keycopy:")) localStorage.removeItem(k); });
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("presetAtelier:keycopy:")) localStorage.removeItem(k); });
   await page.route("**/api/secrets/find", (r) => r.fulfill({ status: 403, body: "Forbidden" }));
   await toasts();
   await exportSites();

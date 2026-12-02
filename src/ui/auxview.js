@@ -99,7 +99,7 @@ function mountAux(page) {
       : `<button class="pa-head-ico pa-head-add" data-a="add" type="button" aria-label="添加渠道" title="添加渠道">${ICON.plus}</button>${chs.length ? `<button class="pa-head-ico pa-head-more" data-a="chmore" type="button" aria-label="排序与删除渠道" title="排序与删除">${ICON.pencil}</button>` : ""}`;
     const html = `
       <div class="pa-row-head"><h3 class="pa-h">内部 AI 分流${whyBtn("aux")}</h3></div>
-      ${whyNote("aux", "<p>麦当劳自己的 AI 功能用哪个 API。用渠道时不切换酒馆的连接，聊天照常用主 API。</p><p>推荐便宜、快的模型，如 DeepSeek Flash、豆包。</p>")}
+      ${whyNote("aux", "<p>焦香鸡翅自己的 AI 功能用哪个 API。用渠道时不切换酒馆的连接，聊天照常用主 API。</p><p>推荐便宜、快的模型，如 DeepSeek Flash、豆包。</p>")}
       <div class="pa-aux-fns">${AUX_USES.map(fnCard).join("")}</div>
       <div class="pa-row-head"><h3 class="pa-h">渠道${whyBtn("auxch")}</h3><div class="pa-head-btns">${head}</div></div>
       ${whyNote("auxch", editing ? "<p>按住左侧把手拖动调整顺序（也决定选渠道时的先后），点垃圾桶删除。</p>" : "<p>新建的渠道只在副 API 里用，不进主 API 的站点列表；硅基流动、火山方舟等填 OpenAI 兼容的网址。也可以从主 API 的站点添加，网址和密钥跟着站点。</p><p>点右边的胶囊把渠道指派给上面的功能。</p>")}
@@ -241,7 +241,7 @@ function mountAux(page) {
     f("name").value = d.name || "";
     f("model").value = d.model || "";
     if (!fromSite) f("url").value = d.url || "";
-    const label = () => `麦当劳副 API · ${f("name").value.trim() || hostOf(f("url")?.value) || "渠道"}`;
+    const label = () => `焦香鸡翅副 API · ${f("name").value.trim() || hostOf(f("url")?.value) || "渠道"}`;
     f("fetch").addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       if (fromSite) {
@@ -315,7 +315,7 @@ function mountAux(page) {
         try {
           let id = tempId && tempKey === key ? tempId : null;
           if (!id && tempId) await dropKey("custom", tempId);
-          if (!id && multiKeySupported()) id = await storeKey("custom", key, `麦当劳副 API · ${d.name}`);
+          if (!id && multiKeySupported()) id = await storeKey("custom", key, `焦香鸡翅副 API · ${d.name}`);
           if (id) {
             if (d.secretId && d.secretId !== id) await dropKey("custom", d.secretId);
             d.secretId = id;

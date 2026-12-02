@@ -1,6 +1,0 @@
-{
-  "summary":  "Design and implementation plan for unifying the Cleanup page into a single Storage Health Dashboard with click-to-drill categories, moving Recently Deleted into its own Cleanup tab, converting all delete actions across the extension to horizontal-fill long-press with zero confirmation popups, and aligning the API Model Picker surface colors with normal popups.",
-  "updatedAt":  "2026-11-30T07:08:07.605614221Z",
-  "requestFeedback":  true,
-  "userFacing":  true
-}
