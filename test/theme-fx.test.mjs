@@ -137,3 +137,13 @@ test("2.15.9 guard: 合并新版 feature is completely removed while 搬到新�
   assert.equal(builtWithoutChangelog.includes("pa-sheet-merge"), false);
 });
 
+test("3.0.1 guard: cross-platform mobile touch hold-delete and bottom pill adaptation", () => {
+  const domSrc = fs.readFileSync(path.join(process.cwd(), "src/ui/dom.js"), "utf8");
+  const appSrc = fs.readFileSync(path.join(process.cwd(), "src/ui/app.js"), "utf8");
+  const css = fs.readFileSync(path.join(process.cwd(), "src/ui/style.css"), "utf8");
+  assert.ok(domSrc.includes("selectstart") && domSrc.includes("contextmenu"), "dom.js must guard against long-press text selection and contextmenu");
+  assert.ok(domSrc.includes("data-hdel-live"), "hard hold-delete must use data-hdel-live instead of mutating innerHTML during touch");
+  assert.ok(appSrc.includes(".pa-selbar, .pa-movebar, .pa-createpill"), "syncActing in app.js must track selbar, movebar, and createpill");
+  assert.match(css, /#pa-root#pa-root:is\(\.pa-selecting,\s*\.pa-acting\)\s+\.pa-tabs\s*\{[^}]*pointer-events:\s*none\s*!important;/s);
+  assert.match(css, /-webkit-touch-callout:\s*none\s*!important;/);
+});

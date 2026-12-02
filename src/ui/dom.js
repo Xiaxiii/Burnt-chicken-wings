@@ -1911,15 +1911,13 @@ function initDelMorph(root) {
   }, true);
 
   // 2.15.3 全局统一长按删除（按钮内横向进度填充，松手取消，满格直接执行，无二次确认弹窗）
-  let hdelTimer = 0, hdelBtn = null, hdelBypass = null, hdelMoved = false, hdelX = 0, hdelY = 0, hdelOrigHtml = null, hdelOrigMinW = "", hdelMode = "soft";
+  // 3.0.1 跨平台触控加固（iPhone/iPad/安卓/电脑/云酒馆TT）：禁止长按触发系统选字放大镜与右键菜单，放宽手指按压抖动容差
+  let hdelTimer = 0, hdelBtn = null, hdelBypass = null, hdelMoved = false, hdelX = 0, hdelY = 0, hdelOrigMinW = "", hdelMode = "soft";
   const restoreHdel = (btn) => {
     if (!btn) return;
     btn.classList.remove("is-holding", "is-hard-holding");
     btn.style.removeProperty("--pa-hd-ms");
-    if (hdelOrigHtml !== null) {
-      btn.innerHTML = hdelOrigHtml;
-      hdelOrigHtml = null;
-    }
+    btn.removeAttribute("data-hdel-live");
     btn.style.minWidth = hdelOrigMinW;
     hdelOrigMinW = "";
   };
@@ -1950,13 +1948,7 @@ function initDelMorph(root) {
     const rect = btn.getBoundingClientRect();
     if (rect.width > 0 && !btn.classList.contains("pa-icon-btn")) btn.style.minWidth = `${Math.ceil(rect.width)}px`;
     if (mode === "hard" && !btn.classList.contains("pa-icon-btn")) {
-      hdelOrigHtml = btn.innerHTML;
-      const lbl = btn.dataset.hdelLabel || spec.holdLabel;
-      const pickLbl = btn.querySelector(".pa-pick-label");
-      if (pickLbl) pickLbl.textContent = lbl;
-      else btn.textContent = lbl;
-    } else {
-      hdelOrigHtml = null;
+      btn.setAttribute("data-hdel-live", btn.dataset.hdelLabel || spec.holdLabel);
     }
     btn.style.setProperty("--pa-hd-ms", `${spec.ms}ms`);
     btn.classList.add("is-holding");
@@ -1973,25 +1965,62 @@ function initDelMorph(root) {
         target.dispatchEvent(new CustomEvent("pa-hdel-commit", { bubbles: true }));
         target.click();
       } finally {
-        setTimeout(() => { if (hdelBypass === target) hdelBypass = null; }, 80);
+        setTimeout(() => { if (hdelBypass === target) hdelBypass = null; }, 120);
       }
     }, spec.ms);
   };
+  const isHoldTarget = (t) => t?.closest?.("[data-hdel], .pa-hdel, .pa-hold-del, .pa-hold-del-batch, .pa-rdb-drawer, .pa-rdb-host, .pa-delpill, .pa-selbar, .pa-movebar, .pa-createpill");
+  root.addEventListener("contextmenu", (e) => {
+    if (hdelBtn || holdTimer || sHoldT || isHoldTarget(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  root.addEventListener("selectstart", (e) => {
+    if (hdelBtn || holdTimer || sHoldT) {
+      e.preventDefault();
+      return;
+    }
+    const t = e.target instanceof Element ? e.target : e.target?.parentElement;
+    if (t && !t.closest("input, textarea, [contenteditable=\"true\"], .pa-rpreview-body, .pa-code")) {
+      e.preventDefault();
+    }
+  }, true);
   root.addEventListener("pointerdown", (e) => {
     if (e.button > 0) return;
     const btn = e.target.closest?.("[data-hdel]");
     if (!btn || btn.disabled) return;
+    if (e.cancelable) e.preventDefault();
+    try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
     startHdel(btn, e.clientX, e.clientY, e.pointerId);
   }, true);
+  root.addEventListener("touchstart", (e) => {
+    const btn = e.target.closest?.("[data-hdel], .pa-hold-del, .pa-hold-del-batch, .pa-rdb-drawer");
+    if (!btn || btn.disabled) return;
+    if (e.cancelable) e.preventDefault();
+    if (!hdelBtn && btn.hasAttribute("data-hdel")) {
+      const t = e.touches?.[0];
+      if (t) startHdel(btn, t.clientX, t.clientY, null);
+    }
+  }, { capture: true, passive: false });
   window.addEventListener("pointermove", (e) => {
     if (!hdelBtn) return;
-    if (Math.hypot(e.clientX - hdelX, e.clientY - hdelY) > 10) {
-      hdelMoved = true;
-      cancelHdel(false);
+    const dist = Math.hypot(e.clientX - hdelX, e.clientY - hdelY);
+    const tol = e.pointerType === "mouse" ? 14 : 28;
+    if (dist > tol) {
+      const r = hdelBtn.getBoundingClientRect();
+      const pad = e.pointerType === "mouse" ? 6 : 18;
+      const inside = r.width > 0 && e.clientX >= r.left - pad && e.clientX <= r.right + pad && e.clientY >= r.top - pad && e.clientY <= r.bottom + pad;
+      if (!inside || dist > 44) {
+        hdelMoved = true;
+        cancelHdel(false);
+      }
     }
   }, true);
   window.addEventListener("pointerup", () => { if (hdelBtn) cancelHdel(true); }, true);
   window.addEventListener("pointercancel", () => { if (hdelBtn) cancelHdel(false); }, true);
+  window.addEventListener("touchend", () => { if (hdelBtn) cancelHdel(true); }, true);
+  window.addEventListener("touchcancel", () => { if (hdelBtn) cancelHdel(false); }, true);
   root.addEventListener("keydown", (e) => {
     if (e.repeat || (e.key !== "Enter" && e.key !== " ")) return;
     const btn = e.target?.closest?.("[data-hdel]");

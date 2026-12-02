@@ -7597,14 +7597,16 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
     #pa-root .pa-tabs {
       transition: opacity 200ms cubic-bezier(0.2, 0, 0, 1), translate 200ms cubic-bezier(0.2, 0, 0, 1), display 200ms allow-discrete;
     }
-    #pa-root.pa-selecting .pa-tabs {
-      opacity: 0;
-      translate: 0 18px;
+    #pa-root:is(.pa-selecting, .pa-acting) .pa-tabs {
+      opacity: 0 !important;
+      translate: 0 18px !important;
+      pointer-events: none !important;
+      visibility: hidden !important;
       transition-duration: 140ms;
       transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
     }
     @starting-style {
-      #pa-root:not(.pa-selecting) .pa-tabs { opacity: 0; translate: 0 18px; }
+      #pa-root:not(.pa-selecting):not(.pa-acting) .pa-tabs { opacity: 0; translate: 0 18px; }
     }
   }
 }
@@ -10816,10 +10818,83 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   border-radius: 7px;
 }
 
+/* ==================== 3.0.1 跨平台触控与底部胶囊适配（iPhone/iPad/安卓/电脑/云酒馆TT） ==================== */
+/* 1. 手机/平板（<=999px）多选、移动、新建、批量删除激活时，彻底隐藏底部五栏并禁止拦截点击，同时保持列表底部安全留白 */
+@media (max-width: 999px) {
+  #pa-root#pa-root:is(.pa-selecting, .pa-acting) .pa-tabs {
+    opacity: 0 !important;
+    translate: 0 18px !important;
+    pointer-events: none !important;
+    visibility: hidden !important;
+  }
+  #pa-root#pa-root .pa-scroll,
+  #pa-root#pa-root [data-page="health"] > .pa-scroll.mdl-page,
+  #pa-root#pa-root [data-page="clean"] > .pa-scroll.mdl-page {
+    padding-bottom: calc(74px + var(--pa-sab, env(safe-area-inset-bottom))) !important;
+  }
+  #pa-root#pa-root:is(.pa-selecting, .pa-acting) .pa-inline-createpill {
+    bottom: calc(14px + var(--pa-sab, env(safe-area-inset-bottom))) !important;
+  }
+}
 
+/* 2. 底部悬浮动作胶囊提高层级（高于底栏、外壳悬浮球及列表），按钮加大触控热区 */
+#pa-root#pa-root :is(.pa-delpill, .pa-selpill, .pa-movepill, .pa-createpill, .pa-inline-createpill, .pa-sites-pill) {
+  z-index: 50 !important;
+  pointer-events: auto !important;
+}
+#pa-root#pa-root .pa-selpill-acts .pa-btn,
+#pa-root#pa-root .pa-movepill .pa-btn,
+#pa-root#pa-root .pa-createpill .pa-delbar-acts .pa-btn,
+#pa-root#pa-root .pa-delpill:not(.pa-selpill):not(.pa-movepill):not(.pa-createpill) .pa-delbar-acts .pa-btn {
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 0 12px !important;
+}
+#pa-root#pa-root .pa-selpill-acts .pa-sq,
+#pa-root#pa-root .pa-movepill .pa-sq,
+#pa-root#pa-root .pa-createpill .pa-delbar-acts .pa-sq {
+  width: 34px !important;
+  padding: 0 !important;
+}
 
+/* 3. 全局防长按误选文字与系统菜单（iOS Safari 放大镜 / 安卓 WebView / 云酒馆TT 长按选字） */
+#pa-root#pa-root :is(
+  .pa-btn, .pa-icon-btn, .pa-hdel, [data-hdel], .pa-hold-del, .pa-hold-del-batch,
+  .pa-rdb-host, .pa-rdb-drawer, .pa-rdb-ok, .pa-delpill, .pa-selbar, .pa-movebar,
+  .pa-createpill, .pa-inline-createpill, .pa-sites-pill, .pa-stitchbar, .pa-tabs,
+  .pa-subnav, .pa-top, .pa-toolbar, .pa-row, .pa-ghead, .pa-srow, .pa-bk-row,
+  .pa-wbe-row, .pa-rx-row, .pa-pick-item, .pa-npick-item, .pa-mpick-item
+),
+#pa-root#pa-root :is(.pa-hdel, [data-hdel], .pa-hold-del, .pa-hold-del-batch, .pa-rdb-host, .pa-delpill, .pa-selbar) * {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+#pa-root#pa-root :is(input, textarea, [contenteditable="true"], .pa-rpreview-body, .pa-code) {
+  -webkit-touch-callout: default !important;
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}
 
-
-
-
-
+/* 4. 硬删除（data-hdel="hard"）按住期间通过伪元素或属性展示提示，不销毁按钮原 DOM 子节点（避免移动端触控丢失目标） */
+#pa-root#pa-root [data-hdel="hard"][data-hdel-live].is-holding {
+  color: transparent !important;
+}
+#pa-root#pa-root [data-hdel="hard"][data-hdel-live].is-holding > * {
+  opacity: 0 !important;
+}
+#pa-root#pa-root [data-hdel="hard"][data-hdel-live].is-holding::after {
+  content: attr(data-hdel-live);
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  color: var(--pa-warn) !important;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}

@@ -157,6 +157,7 @@ function buildRoot() {
   window.addEventListener("resize", onVp, { passive: true });
   window.addEventListener("orientationchange", onVp, { passive: true });
   window.visualViewport?.addEventListener("resize", onVp, { passive: true });
+  window.visualViewport?.addEventListener("scroll", onVp, { passive: true });
   cleanups.push(() => {
     cancelAnimationFrame(vpRaf);
     clearTimeout(kbOutT);
@@ -165,6 +166,7 @@ function buildRoot() {
     window.removeEventListener("resize", onVp);
     window.removeEventListener("orientationchange", onVp);
     window.visualViewport?.removeEventListener("resize", onVp);
+    window.visualViewport?.removeEventListener("scroll", onVp);
   });
   const app = {
     showOrganize(ids) {
@@ -296,9 +298,9 @@ function buildRoot() {
     }
   });
   cleanups.push(onDraftChange(updateSavebar));
-  // 2.12.16 当前页的多选删除栏、清理页的勾选操作栏、站点批量胶囊、新建分组胶囊出现时，手机上收起底部导航（见样式 .pa-acting）
+  // 2.12.16 当前页的多选删除栏、移动栏、新建胶囊、清理页勾选栏、站点批量胶囊出现时，手机上收起底部导航（见样式 .pa-acting）
   if (typeof MutationObserver === "function") {
-    const syncActing = () => rootEl2?.classList.toggle("pa-acting", !!rootEl2.querySelector(".pa-page:not([hidden]) :is(.pa-delbar, .pa-clean-act, .pa-sites-pill, .pa-ngbar):not([hidden])"));
+    const syncActing = () => rootEl2?.classList.toggle("pa-acting", !!rootEl2.querySelector(".pa-page:not([hidden]) :is(.pa-selbar, .pa-movebar, .pa-createpill, .pa-inline-createpill, .pa-delbar, .pa-clean-act, .pa-ck-act, .pa-sites-pill, .pa-ngbar):not([hidden])"));
     const actObs = new MutationObserver(syncActing);
     actObs.observe(rootEl2.querySelector(".pa-main"), { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
     cleanups.push(() => actObs.disconnect());
