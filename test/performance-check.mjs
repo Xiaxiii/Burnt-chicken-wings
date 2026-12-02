@@ -80,7 +80,7 @@ try {
     assert.equal(await list.locator('.pa-group').count(), 12);
     assert.equal(await list.locator('.pa-row').count(), 0, '全部折叠时不创建1200个隐藏条目');
     await list.locator('[data-gid="perf-g0"] [data-act=gselect]').click();
-    assert.equal(await page.locator('[data-page=organize] .pa-selcount').innerText(), '已选 100 条');
+    assert.equal(await page.locator('[data-page=organize] .pa-selpill-n').innerText(), '100'); // 2.14.0 已选数显示在多选胶囊左边
     assert.equal(await list.locator('.pa-row').count(), 0);
     await page.locator('[data-page=organize] [data-sel=none]').click();
     assert.ok(JSON.stringify(await saved(page)) === JSON.stringify(original), '折叠与选择不写入预设');
@@ -104,12 +104,14 @@ try {
     assert.deepEqual(now.prompt_order, expected.prompt_order);
     assert.deepEqual(now.extensions.syntheticUnrelatedData, expected.extensions.syntheticUnrelatedData);
     const chosen = states(now);
-    await list.locator('[data-gid="perf-g0"] .pa-switch-s').click();
+    const tri = list.locator('[data-gid="perf-g0"] .pa-tri[data-act=gtoggle]');
+    // 2.12.20 进度环胶囊点按循环：自定义 → 全开 → 全关 → 自定义（回到原来的开关）
+    for (let i = 0; i < 2 && await tri.getAttribute('data-state') !== 'off'; i++) await tri.click();
     await waitSaved(page, p => p.extensions.baibaiToolkit.presetPromptGroups.groups[0].enabled === false);
-    assert.deepEqual(states(await saved(page)), chosen, '性能优化不能重新引入分组开关联动');
-    await list.locator('[data-gid="perf-g0"] .pa-switch-s').click();
+    await tri.click();
     await waitSaved(page, p => p.extensions.baibaiToolkit.presetPromptGroups.groups[0].enabled === true);
-    assert.deepEqual(states(await saved(page)), chosen);
+    for (let i = 0; i < 30 && JSON.stringify(states(await saved(page))) !== JSON.stringify(chosen); i++) await page.waitForTimeout(150);
+    assert.deepEqual(states(await saved(page)), chosen, '性能优化不能重新引入分组开关联动');
     await foldAll(page);
     assert.equal(await list.locator('.pa-row').count(), 0);
     await page.locator('[data-page=organize] [data-tool=search]').click();
@@ -125,13 +127,13 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('[data-page=organize] .pa-list .pa-row').length === 0);
 
     // 页签切换仅绘制可见页；缝合1200→1200仍只为选中4条生成预览。
-    await page.click('[data-tab=cot]');
+    await page.click('.pa-tabs [data-nav=check]'); await page.click('[data-tab=cot]');
     await page.waitForSelector('[data-page=cot]:not([hidden])');
     const beforeContent = await page.evaluate(() => ({ renders: window.__perf.renders.length, analyses: window.__perf.analyses }));
     await page.evaluate(() => window.__perfContentNotify());
     assert.equal(await page.evaluate(() => window.__perf.renders.length) - beforeContent.renders, 0, '思维链可见时内容通知不会重画后台整理列表');
     assert.equal(await page.evaluate(() => window.__perf.analyses) - beforeContent.analyses, 1, '内容通知只重新分析可见思维链页一次');
-    await page.click('[data-tab=suture]');
+    await page.evaluate(() => { window.SillyTavern.getContext().extensionSettings.presetAtelier.sutureLayout = "split"; window.__presetAtelier.open("suture"); });
     await page.waitForSelector('.pa-src-list .pa-group');
     assert.equal(await page.locator('.pa-src-list .pa-row').count(), 0);
     await page.locator('.pa-src-list .pa-group').first().locator('.pa-gname').click();
@@ -147,9 +149,10 @@ try {
     assert.equal(await page.locator('.pa-review .pa-item').count(), 4);
     // 缝后开关默认与来源一致：source-1 在来源里关着
     assert.deepEqual(await page.locator('.pa-review [data-c=on]').evaluateAll(xs => xs.map(x => x.checked)), [true, false, true, true]);
-    assert.equal(await page.locator('[data-enable-count]').innerText(), '部分开启：3 / 4');
-    const master = page.locator('[data-enable-toggle]');
-    assert.deepEqual(await master.evaluate(x => [x.checked, x.indeterminate]), [false, true]);
+    assert.equal(await page.locator('[data-enable-count]').innerText(), '缝后开启 3/4');
+    // 2.12.17 三段「全关 | 按来源 | 全开」
+    const pressed = (k) => page.locator(`[data-enable=${k}]`).getAttribute('aria-pressed');
+    assert.deepEqual([await pressed('on'), await pressed('off'), await pressed('source')], ['false', 'false', 'true'], '默认按来源');
     await page.evaluate(() => {
       window.__perf.bulk = {
         article: document.querySelector('.pa-review .pa-item'), input: document.querySelector('.pa-review [data-c=on]'),
@@ -157,26 +160,24 @@ try {
       };
     });
     for (const on of [true, false, true, false]) {
-      await master.setChecked(on);
+      await page.click(`[data-enable=${on ? 'on' : 'off'}]`);
       assert.equal(await page.locator('.pa-review [data-c=on]:checked').count(), on ? 4 : 0);
-      assert.equal(await page.locator('[data-enable-count]').innerText(), `缝后开启：${on ? 4 : 0} / 4`);
-      assert.deepEqual(await master.evaluate(x => [x.checked, x.indeterminate]), [on, false]);
+      assert.equal(await page.locator('[data-enable-count]').innerText(), `缝后开启 ${on ? 4 : 0}/4`);
+      assert.equal(await pressed(on ? 'on' : 'off'), 'true');
     }
     await page.locator('.pa-review [data-c=on]').first().check();
-    assert.equal(await page.locator('[data-enable-count]').innerText(), '部分开启：1 / 4');
-    assert.deepEqual(await master.evaluate(x => [x.checked, x.indeterminate]), [false, true]);
-    // 原生checkbox的混合态可以直接用键盘切换；总开关仅作用于当前预览。
-    await master.focus();
+    assert.equal(await page.locator('[data-enable-count]').innerText(), '缝后开启 1/4 · 已单改');
+    assert.deepEqual([await pressed('on'), await pressed('off')], ['false', 'false']);
+    // 键盘：分段按钮可用 Tab 聚焦、空格切换；只作用于当前预览
+    await page.locator('[data-enable=on]').focus();
     await page.keyboard.press('Space');
     assert.equal(await page.locator('.pa-review [data-c=on]:checked').count(), 4);
-    assert.equal(await page.locator('[data-enable-count]').innerText(), '缝后开启：4 / 4');
-    assert.deepEqual(await master.evaluate(x => [x.checked, x.indeterminate]), [true, false]);
+    assert.equal(await page.locator('[data-enable-count]').innerText(), '缝后开启 4/4');
+    await page.locator('[data-enable=off]').focus();
     await page.keyboard.press('Space');
     assert.equal(await page.locator('.pa-review [data-c=on]:checked').count(), 0);
-    assert.deepEqual(await master.evaluate(x => [x.checked, x.indeterminate]), [false, false]);
     await page.locator('.pa-review [data-c=on]').first().check();
-    assert.equal(await page.locator('[data-enable-count]').innerText(), '部分开启：1 / 4');
-    assert.deepEqual(await master.evaluate(x => [x.checked, x.indeterminate]), [false, true]);
+    assert.equal(await page.locator('[data-enable-count]').innerText(), '缝后开启 1/4 · 已单改');
     assert.deepEqual(await page.evaluate(() => ({
       article: window.__perf.bulk.article.isConnected, input: window.__perf.bulk.input.isConnected,
       analyses: window.__perf.analyses - window.__perf.bulk.analyses, regions: window.__perf.regions - window.__perf.bulk.regions,
@@ -187,7 +188,8 @@ try {
     await page.locator('.pa-sheet-actions .pa-btn').filter({ hasText: '取消' }).click();
     assert.ok(JSON.stringify(await saved(page)) === JSON.stringify(beforePreview), '取消4条预览保持目标原值');
     assert.ok(JSON.stringify(await page.evaluate(name => window.__mock.presets[window.__mock.names.indexOf(name)], sourceName)) === JSON.stringify(source));
-    await page.click('[data-tab=organize]');
+    await page.click('.pa-tabs [data-nav="preset"]');
+    await page.click('.pa-tabs [data-nav=preset]');
     assert.equal(await list.locator('.pa-row').count(), 0, '返回整理保留折叠与搜索状态');
     const report = await page.evaluate(() => ({ renders: window.__perf.renders, regions: window.__perf.regions, analyses: window.__perf.analyses }));
     reports.push({ viewport: mobile ? 'phone' : 'desktop', ...report });

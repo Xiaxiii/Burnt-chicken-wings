@@ -24,7 +24,7 @@ const names = () => page.evaluate(() => [...document.querySelectorAll(".pa-list 
 const before = await names();
 await page.locator(".pa-list .pa-row").nth(1).click();
 await page.locator(".pa-list .pa-row").nth(2).click();
-assert.match(await page.$eval(".pa-selcount", (x) => x.textContent), /已选 2 条/);
+assert.equal(await page.$eval(".pa-selpill-n", (x) => x.textContent), "2"); // 2.14.0 已选数显示在多选胶囊左边
 await page.click('[data-sel="moveto"]'); await page.waitForTimeout(200);
 const target = before[6];
 await page.locator(".pa-list .pa-row").nth(6).click(); await page.waitForTimeout(300);
@@ -34,22 +34,21 @@ assert.deepEqual(after.slice(ti + 1, ti + 3), [before[1], before[2]], "移到目
 console.log("✓ 选中两条并移到指定位置");
 
 // 2) 思维链页能打开，有手动指定入口
-await page.click('[data-tab="cot"]'); await page.waitForTimeout(400);
+await page.click('.pa-tabs [data-nav="check"]'); await page.click('[data-tab="cot"]'); await page.waitForTimeout(400);
 assert.ok(await page.$(".pa-cot .pa-verdict-top"));
 assert.equal(await page.locator("[data-markpick]").count(), 1);
 console.log("✓ 思维链页");
 
 // 3) API：当前连接换模型（带搜索的列表），站点记录跟着改
-await page.click('[data-tab="more"]'); await page.waitForTimeout(200);
-await page.click('[data-m="schemes"]'); await page.waitForTimeout(300);
+await page.click('.pa-tabs [data-nav="conn"]'); await page.waitForTimeout(300);
 await page.click('[data-a="livemodel"]'); await page.waitForTimeout(200);
-await page.click('.pa-mpick-item >> text=claude-sonnet'); await page.waitForTimeout(300);
+await page.click('.pa-mpick-item >> text=claude-sonnet'); await page.waitForTimeout(600); // 2.15.0 选中的那一行收回模型框（360ms）后再换模型
 const m = await page.evaluate(() => [document.getElementById("custom_model_id").value, window.SillyTavern.getContext().extensionSettings.presetAtelier.sites[0].model]);
 assert.deepEqual(m, ["claude-sonnet", "claude-sonnet"]);
 console.log("✓ 当前连接换模型");
 
 // 4) 缝合位置：点展开的组里的条目＝放进组里，它的后面
-await page.click('[data-tab="suture"]'); await page.waitForTimeout(300);
+await page.evaluate(() => window.__presetAtelier.open("suture")); await page.waitForTimeout(300);
 const g = page.locator(".pa-dst-list .pa-group").nth(1);
 await g.locator(".pa-caret").click(); await page.waitForTimeout(150);
 const rowName = (await g.locator(".pa-row .pa-name").first().textContent()).trim();

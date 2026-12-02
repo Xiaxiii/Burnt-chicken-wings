@@ -118,18 +118,20 @@ async function boot(width, targetPreset = target) {
     const settings = window.SillyTavern.getContext().extensionSettings;
     settings.regex = [{ id: 'global-kept', scriptName: '全局规则保持原样' }];
     settings.preset_allowed_regex = { openai: ['其他授权预设'] };
-    window.__presetAtelier.open('suture');
+    window.SillyTavern.getContext().extensionSettings.presetAtelier.sutureLayout = 'split'; window.__presetAtelier.open('suture');
   }, { target: targetPreset, source, targetName, sourceName });
   await choose(page, '.pa-src-name', sourceName);
   await choose(page, '.pa-dst-picker .pa-namebtn', targetName);
   return page;
 }
-// 2.6.1：缝合正则在来源类型「正则」里（选中即打开）；之后点来源栏的「选择正则…」再打开。正则文件读入后自动打开
+// 2.14.0：来源类型选「正则」直接打开缝合正则窗口；正则文件读入后点来源栏的「选择正则」或自动打开
 async function clickRegex(page) {
   await page.waitForTimeout(150);
   if (await page.locator('.pa-sheet-mask:not(.pa-out) .pa-regex-transfer').count()) return;
   if (await page.locator('.pa-rx-src [data-st=regex]').isVisible()) return page.click('.pa-rx-src [data-st=regex]');
-  return chooseSrcType(page, 'regex');
+  // 2.14.0 来源类型选「正则」：直接打开缝合正则窗口（来源是已选的来源预设）
+  await chooseSrcType(page, 'regex');
+  await page.waitForTimeout(300);
 }
 async function openRegex(page) {
   assert.equal(await page.locator('[data-st=go]').isDisabled(), true, '无需选择提示词或位置');
@@ -259,7 +261,8 @@ try {
     equal(nativeEvents[0].rules, (await stored(page)).extensions.regex_scripts, '原生监听读取到保存后的新规则');
     assert.equal(nativeEvents[0].sourceConnected && nativeEvents[0].sourceSame, true, '自身刷新不重画来源 DOM');
     assert.equal(nativeEvents[0].refreshName, targetName, '自身事件派发期间持有精确预设标记');
-    assert.equal(await page.locator('.pa-src-name').innerText(), sourceName + '\n▾');
+    assert.equal(await page.locator('.pa-src-name').innerText(), sourceName); // 2.14.0「▾」改为上下箭头图标
+    assert.equal(await page.locator('.pa-src-name .pa-chev-ud').count(), 1);
     assert.equal(await page.locator('[data-st=go]').isDisabled(), true, '仍未选提示词或位置');
     equal(await stored(page, sourceName), source, '刷新没有修改来源');
     await page.click('[data-g=undo]');
@@ -310,6 +313,9 @@ try {
     const page = await boot(390);
     await page.evaluate(() => {
       for (const [key, value] of Object.entries({ SmartThemeBlurTintColor: 'rgb(32,33,38)', SmartThemeBodyColor: '#e4e1dc', SmartThemeQuoteColor: '#d0debd', SmartThemeEmColor: '#a9bfae' })) document.body.style.setProperty('--' + key, value);
+      // 2.7.1 默认配色为「素」，这一段检查跟随酒馆的深色主题
+      Object.assign(window.SillyTavern.getContext().extensionSettings.presetAtelier, { theme: 'follow', ui271: true });
+      if (!document.getElementById('pa-root').hidden) window.__presetAtelier.open();
     });
     await page.waitForFunction(() => document.getElementById('pa-root').style.getPropertyValue('--pa-tint') === 'rgb(32, 33, 38)');
     await openRegex(page);

@@ -29,6 +29,10 @@ var Draft = class {
     if (!Array.isArray(this.preset.prompts)) this.preset.prompts = [];
     this.history = [];
     this.dirty = false;
+    // 2.11.21 改动计数：每次改动加一。保存时记下，写完对比，就知道保存期间有没有新改动（不必再整份序列化比对）
+    this.rev = 0;
+    // 三段式分组总开关的自定义成员快照（仅内存态，不写进预设 JSON）
+    this._groupSnap = new Map();
     this._normalize();
   }
   _normalize() {
@@ -140,7 +144,8 @@ var Draft = class {
     const { prompts: _p, extensions: _e, ...rest } = this.preset;
     const h = {
       label, prompts: clone(this.preset.prompts), groups: clone(this.groups), extensions: clone(this.preset.extensions), rest: clone(rest),
-      flags: { hadBaibai: this.hadBaibai, hadEntryGrouping: this.hadEntryGrouping, loadedGroupIds: [...(this.loadedGroupIds || [])] }
+      flags: { hadBaibai: this.hadBaibai, hadEntryGrouping: this.hadEntryGrouping, loadedGroupIds: [...(this.loadedGroupIds || [])] },
+      groupSnap: [...(this._groupSnap || new Map()).entries()].map(([k, v]) => [k, { ...v }])
     };
     this.history.push(h);
     // 每份快照都是整份预设。大预设少留几份，免得手机内存吃紧整页重载
@@ -150,6 +155,7 @@ var Draft = class {
     const cap = this._snapSize > 1e6 ? 15 : this._snapSize > 3e5 ? 30 : 60;
     while (this.history.length > cap) this.history.shift();
     this.dirty = true;
+    this.rev = (this.rev || 0) + 1;
   }
   undo() {
     const h = this.history.pop();
@@ -166,7 +172,9 @@ var Draft = class {
       if (h.extensions) this.preset.extensions = h.extensions;
     }
     this.groups = h.groups;
+    if (h.groupSnap) this._groupSnap = new Map(h.groupSnap.map(([k, v]) => [k, { ...v }]));
     this.dirty = true;
+    this.rev = (this.rev || 0) + 1;
     return h.label;
   }
   // ---------- 显示用：按顺序切成"分组框 / 散条目"块 ----------
@@ -416,6 +424,63 @@ var Draft = class {
     g.enabled = !!on;
     delete g.restoreOn;
   }
+  /** 三段式分组总开关状态："off"（全关）| "mid"（部分开启/自定义）| "all"（全开） */
+  groupTriState(gid) {
+    if (this.groupOff(gid)) return "off";
+    const mem = this.order.filter((o) => this.groupOf(o.identifier) === gid);
+    if (!mem.length || mem.every((o) => o.enabled !== false)) return "all";
+    return "mid";
+  }
+  hasGroupSnap(gid) {
+    const snap = this._groupSnap?.get(gid);
+    if (!snap) return false;
+    return this.order.some((o) => this.groupOf(o.identifier) === gid && snap[o.identifier] === false);
+  }
+  _saveGroupSnap(gid) {
+    const mem = this.order.filter((o) => this.groupOf(o.identifier) === gid);
+    if (!mem.length || mem.every((o) => o.enabled !== false)) return;
+    if (!this._groupSnap) this._groupSnap = new Map();
+    this._groupSnap.set(gid, Object.fromEntries(mem.map((o) => [o.identifier, o.enabled !== false])));
+  }
+  /** 三段式切换：全关不动成员且记住快照；全开先记快照再全开成员；中间还原快照或保持现有自定义状态 */
+  setGroupTriState(gid, state) {
+    const g = this.group(gid);
+    if (!g) return false;
+    const mem = this.order.filter((o) => this.groupOf(o.identifier) === gid);
+    const allOn = mem.length > 0 && mem.every((o) => o.enabled !== false);
+    if (state === "off") {
+      if (!allOn) this._saveGroupSnap(gid);
+      this.setGroupEnabled(gid, false);
+      return true;
+    }
+    if (state === "all") {
+      if (!allOn) this._saveGroupSnap(gid);
+      this.setGroupEnabled(gid, true);
+      for (const o of mem) o.enabled = true;
+      return true;
+    }
+    if (state === "mid") {
+      if (!allOn) {
+        this._saveGroupSnap(gid);
+        this.setGroupEnabled(gid, true);
+        return true;
+      }
+      const snap = this._groupSnap?.get(gid);
+      if (snap && mem.some((o) => snap[o.identifier] === false)) {
+        this.setGroupEnabled(gid, true);
+        for (const o of mem) {
+          if (Object.prototype.hasOwnProperty.call(snap, o.identifier)) o.enabled = !!snap[o.identifier];
+        }
+        return true;
+      }
+      if (this.groupOff(gid)) {
+        this.setGroupEnabled(gid, true);
+        return true;
+      }
+      return false;
+    }
+    return false;
+  }
   /** 把分散成几段的分组收拢到第一段的位置 */
   gatherGroup(gid) {
     const ids = this.order.filter((o) => this.groupOf(o.identifier) === gid).map((o) => o.identifier);
@@ -443,23 +508,81 @@ var Draft = class {
   moveStep(ids, dir) {
     const list = [...ids];
     const order = this.order;
-    const positions = list.map(id => order.findIndex(o => o.identifier === id)).filter(i => i >= 0);
-    const first = Math.min(...positions); const last = Math.max(...positions);
+    const set = new Set(list);
+    // 2.16.0 选中整组时：遇到单条未分组条目则一条一条移；遇到相邻整个分组则整组跨过，绝不钻进对方组里
+    const gids = [...new Set(list.map((id) => this.groupOf(id)).filter(Boolean))];
+    if (gids.length === 1) {
+      const gid = gids[0];
+      const allMem = order.filter((o) => this.groupOf(o.identifier) === gid).map((o) => o.identifier);
+      if (allMem.length === list.length && allMem.every((id) => set.has(id))) {
+        const gPos = allMem.map((id) => order.findIndex((o) => o.identifier === id)).filter((i) => i >= 0);
+        if (!gPos.length) return;
+        if (dir < 0) {
+          const k = Math.min(...gPos) - 1;
+          if (k < 0) return;
+          const otherGid = this.groupOf(order[k].identifier);
+          if (otherGid && otherGid !== gid) {
+            const firstOther = order.findIndex((o) => this.groupOf(o.identifier) === otherGid);
+            return this.move(allMem, { before: order[firstOther >= 0 ? firstOther : k].identifier }, gid);
+          }
+          return this.move(allMem, { before: order[k].identifier }, gid);
+        } else {
+          const k = Math.max(...gPos) + 1;
+          if (k >= order.length) return;
+          const otherGid = this.groupOf(order[k].identifier);
+          if (otherGid && otherGid !== gid) {
+            let lastOther = k;
+            for (let i = order.length - 1; i >= 0; i--) {
+              if (this.groupOf(order[i].identifier) === otherGid) { lastOther = i; break; }
+            }
+            return this.move(allMem, { after: order[lastOther].identifier }, gid);
+          }
+          return this.move(allMem, { after: order[k].identifier }, gid);
+        }
+      }
+    }
+    const positions = list.map((id) => order.findIndex((o) => o.identifier === id)).filter((i) => i >= 0);
+    if (!positions.length) return;
+    const first = Math.min(...positions);
+    const last = Math.max(...positions);
     if (dir < 0) {
       let k = first - 1;
-      while (k >= 0 && list.includes(order[k].identifier)) k--;
+      while (k >= 0 && set.has(order[k].identifier)) k--;
       if (k < 0) return;
-      this.move(list, { before: order[k].identifier });
+      const targetGid = this.groupOf(order[k].identifier);
+      // 若选中的全是未分组条目，且上方碰到的是整组，跨过整组到其最前，不误钻进组里
+      if (!gids.length && targetGid) {
+        const firstInG = order.findIndex((o) => this.groupOf(o.identifier) === targetGid);
+        this.move(list, { before: order[firstInG >= 0 ? firstInG : k].identifier }, null);
+      } else {
+        this.move(list, { before: order[k].identifier });
+      }
     } else {
       let k = last + 1;
-      while (k < order.length && list.includes(order[k].identifier)) k++;
+      while (k < order.length && set.has(order[k].identifier)) k++;
       if (k >= order.length) return;
-      this.move(list, { after: order[k].identifier });
+      const targetGid = this.groupOf(order[k].identifier);
+      if (!gids.length && targetGid) {
+        let lastInG = k;
+        for (let i = order.length - 1; i >= 0; i--) {
+          if (this.groupOf(order[i].identifier) === targetGid) { lastInG = i; break; }
+        }
+        this.move(list, { after: order[lastInG].identifier }, null);
+      } else {
+        this.move(list, { after: order[k].identifier });
+      }
     }
   }
   setEnabled(ids, on) {
     const set = new Set(ids);
-    for (const o of this.order) if (set.has(o.identifier)) o.enabled = !!on;
+    const touched = new Set();
+    for (const o of this.order) {
+      if (!set.has(o.identifier)) continue;
+      o.enabled = !!on;
+      const gid = this.groupOf(o.identifier);
+      if (gid) touched.add(gid);
+    }
+    for (const gid of touched) this._saveGroupSnap(gid);
   }
   /**
    * 1.7.5 双层分组：预设里同时存了柏宝箱分组和 entryGrouping，而 entryGrouping 里的分组与柏宝箱分组同名、成员也在其中，

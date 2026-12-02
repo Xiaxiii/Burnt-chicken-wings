@@ -54,7 +54,8 @@ await page.waitForTimeout(1200);
 assert.equal((await live()).url, "https://mine/v1", "换预设 API 不变");
 ok("换预设：API 不变");
 
-// 4) 2.4.0：选项一行，只有方框管勾选；点这一行其他地方展开规则
+// 4) 2.4.0：选项一行，只有开关管勾选；点这一行其他地方展开规则。2.12.16 移到「设置」页，2.12.25 搬回「方案」页
+await page.evaluate(() => window.__presetAtelier.open("more", "schemes")); await page.waitForTimeout(300);
 const card = page.locator(".pa-optgroup[data-w=chattoast]");
 const box = card.locator("input[data-o=chattoast]");
 assert.equal(await card.locator("input[type=checkbox]").count(), 1);
@@ -63,7 +64,7 @@ const was = await box.isChecked();
 await card.locator(".pa-optlabel").click(); await page.waitForTimeout(150);
 assert.equal(await box.isChecked(), was, "点文字不改勾选");
 assert.match(await card.locator(".pa-sgbody").innerText(), /换预设\s*API 不变/);
-ok("设置只剩一项，点这一行展开规则");
+ok("方案页的换聊天提示：点这一行展开规则，不改勾选");
 
 assert.deepEqual(errs, []);
 console.log("API 规则检查通过");

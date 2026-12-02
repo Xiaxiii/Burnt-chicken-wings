@@ -120,6 +120,7 @@ async function flushPresetNotice() {
   }
 }
 // backup：写之前把服务器上的旧版本存一份备份（每批修改只存一次，由调用方决定）
+// data 由 saveDraft 用 toPreset() 新生成、之后不再改动，写回预设列表时直接用它，不再整份复制（2.11.21）
 async function writePreset(name, data, reason = "保存", { backup = true } = {}) {
   const { presets } = pm().getPresetList();
   const idx = presetIndex(name);
@@ -145,8 +146,8 @@ async function writePreset(name, data, reason = "保存", { backup = true } = {}
   if (idx !== void 0 && idx >= 0) {
     // 原地替换：别的扩展可能拿着旧对象的引用，换成新对象的话它下次保存会把旧内容写回去
     const cur = presets[idx];
-    if (cur && typeof cur === "object") { replaceInPlace(cur, structuredClone(data)); forgetSize(cur); }
-    else presets[idx] = structuredClone(data);
+    if (cur && typeof cur === "object") { replaceInPlace(cur, data); forgetSize(cur); }
+    else presets[idx] = data;
   }
   if (name === currentPresetName() && restChanged) {
     toast(`「${name}」的温度等参数已写入预设文件。正在使用的参数要在酒馆里重新选一次这个预设才会更新`, "warning");
@@ -283,6 +284,31 @@ async function updateWorldEntry(name, uid, fields) {
     wi.reloadEditor?.(name);
   } catch {
   }
+}
+// 2.12.0 删掉世界书里的一条（按 uid 找）
+async function deleteWorldEntry(name, uid) {
+  return deleteWorldEntries(name, [uid]);
+}
+// 批量删除世界书条目（单次读入、写回）
+async function deleteWorldEntries(name, uids) {
+  const wi = mods.wi;
+  if (!wi?.loadWorldInfo || !wi?.saveWorldInfo) throw new Error("无法写入世界书，酒馆版本可能过旧");
+  const data = await wi.loadWorldInfo(name);
+  const want = new Set((uids || []).map((u) => String(u)));
+  let removed = 0;
+  for (const k of Object.keys(data?.entries || {})) {
+    if (want.has(String(data.entries[k]?.uid))) {
+      delete data.entries[k];
+      removed++;
+    }
+  }
+  if (!removed) throw new Error("条目已不存在");
+  await wi.saveWorldInfo(name, data, true);
+  try {
+    wi.reloadEditor?.(name);
+  } catch {
+  }
+  return removed;
 }
 function listPersonas() {
   const map = ctx().powerUserSettings?.personas || {};
@@ -534,12 +560,59 @@ function pruneKeyCopies(state) {
 function setSelect(sel, value) {
   const el2 = $(sel);
   if (!el2.length || !value) return;
+  // 2.8.8 已经选着这一项时不再触发 change：酒馆每次换模型都会重算提示词（手机上要几百毫秒），连上后列表已按记录选好
+  if (el2.is("select") && el2.val() === value) return;
   if (el2.is("select") && !el2.find(`option[value="${CSS.escape(value)}"]`).length) {
     el2.append($("<option></option>").val(value).text(value));
   }
   el2.val(value).trigger("change");
 }
-async function applyConnection(site, { connect = true } = {}) {
+// 2.11.5 正在切换连接（换网址、密钥、模型）的次数：其间模型和网址可能对不上，站点模型不跟随
+var connApplying = 0;
+async function applyConnection(site, opts = {}) {
+  connApplying++;
+  try {
+    const r = await applyConnectionNow(site, opts);
+    try { applyStreamRule(); } catch {}
+    return r;
+  } finally { connApplying--; holdModelSync(1500); }
+}
+// 2.11.7 流式输出：酒馆把它存在预设里（stream_openai），同一个预设换了 API 也跟着预设走。
+// 这里按「预设 + 站点」记下开关，切换预设或连接后套用记下的值；没记过的组合照旧跟随预设
+function liveStream() {
+  return !!mods.openai?.oai_settings?.stream_openai;
+}
+function setLiveStream(on) {
+  const el = typeof $ === "function" ? $("#stream_toggle") : null;
+  if (el?.length) el.prop("checked", !!on).trigger("change");
+  else if (mods.openai?.oai_settings) mods.openai.oai_settings.stream_openai = !!on;
+}
+// 当前组合：{ key, preset, site }。连接对应不到站点时按类型 + 网址记
+function streamCombo(live = liveConnection()) {
+  const preset = currentPresetName();
+  if (!preset || !live?.source) return null;
+  const site = balSiteOf(live);
+  const conn = site ? `site:${site.id}` : `${live.source}\u0001${String(live.url || "").replace(/\/+$/, "")}`;
+  return { key: `${preset}\u0001${conn}`, preset, site, label: site?.name || (live.url || SOURCES[live.source]?.label || live.source) };
+}
+function streamRule(combo = streamCombo()) {
+  const v = combo ? settings().streamRules?.[combo.key] : undefined;
+  return typeof v === "boolean" ? v : null;
+}
+function setStreamRule(combo, on) {
+  if (!combo) return;
+  const s = settings();
+  if (!s.streamRules || typeof s.streamRules !== "object") s.streamRules = {};
+  if (on === null) delete s.streamRules[combo.key];
+  else s.streamRules[combo.key] = !!on;
+  saveSettings();
+}
+function applyStreamRule() {
+  const v = streamRule();
+  if (v !== null && v !== liveStream()) { setLiveStream(v); return true; }
+  return false;
+}
+async function applyConnectionNow(site, { connect = true } = {}) {
   const src = SOURCES[site.source];
   if (!src) throw new Error("不支持的连接类型");
   if ($("#main_api").val() !== "openai") $("#main_api").val("openai").trigger("change");
@@ -597,6 +670,8 @@ function liveModelOptions() {
   return $(`${src.modelList || src.model} option`).map((_, o) => o.value).toArray().filter(Boolean);
 }
 function setLiveModel(model) {
+  // 2.11.5 本扩展换模型时由调用方同时改站点记录，这里先不跟随，等酒馆把新模型写进设置
+  holdModelSync(1500);
   const source = mods.openai?.oai_settings?.chat_completion_source;
   const src = SOURCES[source];
   if (!src || !model) return;
@@ -699,7 +774,7 @@ var dbp = null;
 function db() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 2);
+    const req = indexedDB.open(DB, 3);
     req.onupgradeneeded = () => {
       const d = req.result;
       if (!d.objectStoreNames.contains("backups")) {
@@ -708,6 +783,8 @@ function db() {
       }
       // 1.3.9：自定义背景图等本地文件，只存在这个浏览器里
       if (!d.objectStoreNames.contains("assets")) d.createObjectStore("assets");
+      // 2.15.3：最近删除的大体量快照（预设、世界书等），避免撑爆 localStorage 配额
+      if (!d.objectStoreNames.contains("trash")) d.createObjectStore("trash", { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -722,15 +799,54 @@ function tx(store, mode, fn) {
     t.onerror = () => reject(t.error);
   }));
 }
+async function trashBlobPut(id, data) {
+  try {
+    await tx("trash", "readwrite", (s) => s.put({ id, data, at: Date.now() }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function trashBlobGet(id) {
+  try {
+    const rec = await tx("trash", "readonly", (s) => s.get(id));
+    return rec ? rec.data : null;
+  } catch {
+    return null;
+  }
+}
+async function trashBlobDel(id) {
+  try { await tx("trash", "readwrite", (s) => s.delete(id)); } catch {}
+}
+async function trashBlobClear() {
+  try { await tx("trash", "readwrite", (s) => s.clear()); } catch {}
+}
 // 旧版没有记账号的备份，只给默认账号看
 function backupMine(b) {
   return b.user ? b.user === userHandle() : userHandle() === "default-user";
 }
+// 2.11.21 写入时 IndexedDB 自己会复制一份，不再先 structuredClone；
+// 清理旧备份要把这个预设的所有备份整份读出来（大预设 10 份就是十几 MB），放到保存之后、空闲时再做，不挡保存
 async function backupPut(preset, data, reason) {
   if (!backupOn()) return;
-  await tx("backups", "readwrite", (s) => s.add({ preset, user: userHandle(), reason, time: Date.now(), data: structuredClone(data) }));
-  const list = await backupList(preset);
-  for (const old of list.slice(backupMax())) await tx("backups", "readwrite", (s) => s.delete(old.id));
+  await tx("backups", "readwrite", (s) => s.add({ preset, user: userHandle(), reason, time: Date.now(), data }));
+  queueBackupPrune(preset);
+}
+var backupPrunes = new Map();
+function queueBackupPrune(preset) {
+  if (backupPrunes.has(preset)) return;
+  const run = async () => {
+    try {
+      const list = await backupList(preset);
+      for (const old of list.slice(backupMax())) await tx("backups", "readwrite", (s) => s.delete(old.id));
+    } catch (e) {
+      console.warn("[焦香鸡翅] 清理旧备份失败", e);
+    } finally {
+      backupPrunes.delete(preset);
+    }
+  };
+  const idle = globalThis.requestIdleCallback;
+  backupPrunes.set(preset, idle ? idle(() => run(), { timeout: 5e3 }) : setTimeout(run, 2e3));
 }
 async function backupList(preset) {
   const all = await tx("backups", "readonly", (s) => s.index("preset").getAll(preset));
@@ -738,6 +854,14 @@ async function backupList(preset) {
 }
 async function backupGet(id) {
   return tx("backups", "readonly", (s) => s.get(id));
+}
+// 2.13.0 备份可起名（最多 60 字，留空恢复显示原因）。写不进去时抛错，由调用方提示
+async function backupRename(id, customName) {
+  const b = await backupGet(id);
+  if (!b) throw new Error("这份备份已不在");
+  b.customName = String(customName || "").trim().slice(0, 60);
+  await tx("backups", "readwrite", (s) => s.put(b));
+  return b;
 }
 async function assetPut(key, blob) {
   await tx("assets", "readwrite", (s) => s.put(blob, key));

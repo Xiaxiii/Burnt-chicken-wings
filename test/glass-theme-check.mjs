@@ -1,4 +1,4 @@
-// 2.3.8 芽体、菌落：毛玻璃配色；去掉春芽。顶栏、标签栏用真模糊，列表里的分组不做实时模糊（滑动流畅）；文字对比度够；截图。用法同 clean-check.mjs
+// 2.3.8 芽体、菌落：毛玻璃配色；去掉春芽。2.13.0 起顶栏和列表里的分组不做实时模糊（滑动流畅），2.14.0 起底部悬浮胶囊是毛玻璃；文字对比度够；截图。用法同 clean-check.mjs
 import { chromium } from "playwright";
 import assert from "node:assert";
 const S = new URL("./shots/", import.meta.url).pathname;
@@ -35,8 +35,9 @@ for (const id of ["bud", "colony"]) {
   });
   assert.equal(r.theme, id);
   assert.ok(r.glass, "毛玻璃配色要加 pa-glass");
-  assert.match(r.top, /blur/, "顶栏是毛玻璃");
-  assert.match(r.tabs, /blur/, "标签栏是毛玻璃");
+  // 2.13.0 页头、底栏不再实时模糊（手机上滚动列表时每帧重算），改用配色的半透明底
+  assert.equal(r.top, "none", "顶栏不做实时模糊");
+  assert.equal(r.tabs, "none", "2.15.0 底部悬浮胶囊不做实时模糊（手机上滚动时每帧重算），用配色的半透明底");
   assert.equal(r.group, "none", "列表里的分组不做实时模糊");
   assert.ok(r.shellBg > 10, "油画底 + 芽体/菌落光斑");
   assert.ok(r.contrast >= 4.5, `正文对比度 ${r.contrast}`);
@@ -47,13 +48,13 @@ for (const id of ["bud", "colony"]) {
 await page.click('[data-theme-id="dusk"]');
 await page.waitForTimeout(200);
 assert.ok(!(await page.evaluate(() => document.getElementById("pa-root").classList.contains("pa-glass"))));
-// 2.3.8 去掉了春芽：没有这个按钮，之前选过的回到跟随酒馆主题
+// 2.3.8 去掉了春芽：没有这个按钮，之前选过的回到默认配色（2.7.1 起为「素」）
 assert.equal(await page.locator('[data-theme-id="matcha"]').count(), 0);
 assert.equal(await page.evaluate(() => {
   window.SillyTavern.getContext().extensionSettings.presetAtelier.theme = "matcha";
   window.__presetAtelier.open("organize");
   return document.getElementById("pa-root").dataset.theme;
-}), "follow");
+}), "su");
 assert.deepEqual(errs, []);
 console.log("毛玻璃配色检查全部通过");
 await browser.close();

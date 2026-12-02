@@ -41,8 +41,13 @@ function familyGroups(models) {
 // 外观写在元素自己的 style 上并加 !important，任何样式表都盖不过；颜色取配色变量，毛玻璃配色另给边框和内阴影
 const KEY_INPUT_STYLE = FIELD_STYLE;
 // 分段标题（按分类、按分组共用）
-const secHead = (id, label, n, open, sub = "") => `<button type="button" class="pa-ksec" data-fold="${esc(id)}" aria-expanded="${open}"><span class="pa-sgcaret">${open ? "▾" : "▸"}</span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}<span class="pa-ksec-n">${n}</span></button>`;
+const secHead = (id, label, n, open, sub = "") => `<button type="button" class="pa-ksec" data-fold="${esc(id)}" aria-expanded="${open}"><span class="pa-sgcaret pa-acc-caret" aria-hidden="true">${FOLD_SVG}</span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}<span class="pa-ksec-n">${n}</span></button>`;
 const viewSeg = (views) => views.length > 1 ? `<div class="pa-seg pa-seg-s pa-kview" role="tablist" aria-label="模型显示方式">${views.map(([v, label]) => `<button type="button" data-v="${v}" role="tab">${label}</button>`).join("")}</div>` : "";
+// 排序把手：两列三行小圆点
+const ICON_GRIP = '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.75 7.75 10 4.5l3.25 3.25"/><path d="M6.75 12.25 10 15.5l3.25-3.25"/></svg>';
+const CHECK_MARK = '<span class="pa-mcheck" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>';
+// 2.15.0 模型框右端的上下双箭头（RareUI 选择器的 ChevronsUpDown）：面板以当前模型为中心向上下展开
+const UPDOWN_SVG = '<svg viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>';
 // 1.4.0：模型选择框。系统下拉框在平板上又宽又长，改为带搜索的列表，高度限制在屏幕内
 // 2.5.0：一个选择框管单密钥和多密钥站点。
 // 「按模型」平铺；「按分类」自建分类在前，没分进去的按系列（Claude、Gemini…）自动分段；「按分组」（多密钥）一个分组一段。
@@ -72,13 +77,17 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
     has: (id) => foldGet("mpick", secKey(id), secDefault.has(id)),
     set: (id, on) => foldSet("mpick", secKey(id), on, 300)
   };
+  // 2.8.0 搜索时段落默认全部展开，也可逐段收起；换了搜索词重新全部展开，不改记住的展开状态
+  const qClosed = new Set();
+  let qLast = "";
+  const isOpen = (id) => query() ? !qClosed.has(id) : secOpen.has(id);
   const more = new Set();
   // 多选：sel 是勾选的模型；editing 是正在编辑模型的分类
   let selecting = false;
   let editing = null;
   const sel = new Set();
   const body = el(`<div class="pa-mpick" style="${LIST_STYLE}">${viewSeg(views)}
-      <div class="pa-mfind" style="${BOX_STYLE}"><input class="pa-input" style="${FIELD_STYLE}" type="text" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false" placeholder="搜索，或输入模型名称" autocapitalize="off" autocomplete="off">${site ? '<button type="button" class="pa-swpill pa-edit-pill pa-selbtn">多选</button>' : ""}</div>
+      <div class="pa-mfind pa-mfind-ghost"><div class="pa-mfind-box"><svg class="pa-mfind-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="pa-input pa-mfind-in" type="text" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false" placeholder="搜索或输入模型名" autocapitalize="off" autocomplete="off"></div>${site ? '<button type="button" class="pa-swpill pa-edit-pill pa-selbtn">多选</button>' : ""}</div>
       <div class="pa-mseltools" hidden><span class="pa-selcnt"></span><button type="button" class="pa-link pa-selall"></button><button type="button" class="pa-link pa-selnone">清空</button><span class="pa-selacts"></span>
         <div class="pa-newcat" hidden><input class="pa-input" placeholder="分类名，如 Gemini 逆向、0.07/次" maxlength="60" aria-label="新分类名"><button type="button" class="pa-swpill pa-edit-pill" data-act="newcancel">取消</button><button type="button" class="pa-swpill" data-act="newok">确定</button></div></div>
       ${!multi && cur && list.length && !allSet.has(cur) ? `<p class="pa-hint pa-mcur-miss">当前模型「${esc(cur)}」不在此站点的列表中</p>` : ""}
@@ -95,10 +104,10 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
     const on = m === cur && k.id === curKey;
     return `<button type="button" class="pa-kchip${on ? " on" : ""}" data-m="${esc(m)}" data-k="${esc(k.id)}" aria-pressed="${on}">${esc(kname(k))}</button>`;
   };
-  const selRow = (m) => `<button type="button" class="pa-mpick-item pa-selrow${sel.has(m) ? " picked" : ""}" style="${ROW_STYLE}" data-sel="${esc(m)}" aria-pressed="${sel.has(m)}"><span class="pa-selbox" aria-hidden="true"></span><span>${esc(m)}</span></button>`;
+  const selRow = (m) => `<button type="button" class="pa-mpick-item pa-selrow${sel.has(m) ? " picked" : ""}" style="${ROW_STYLE}" data-sel="${esc(m)}" aria-label="${esc(m)}" aria-pressed="${sel.has(m)}"><span class="pa-mrow"><span class="pa-selbox" aria-hidden="true"></span>${modelLabel(m)}</span></button>`;
   const plainRow = (m, k = null) => {
     const on = m === cur && (!multi || k?.id === curKey);
-    return `<button class="pa-mpick-item${on ? " on" : ""}" style="${ROW_STYLE}" data-m="${esc(m)}"${k ? ` data-k="${esc(k.id)}"` : ""}>${esc(m)}${on ? " ✓" : ""}</button>`;
+    return `<button class="pa-mpick-item${on ? " on" : ""}" style="${ROW_STYLE}" data-m="${esc(m)}"${k ? ` data-k="${esc(k.id)}"` : ""} title="${esc(m)}" aria-label="${esc(m)}"${on ? ' aria-current="true"' : ""}><span class="pa-mrow">${modelLabel(m)}${on ? CHECK_MARK : ""}</span></button>`;
   };
   const keyRow = (m) => {
     const owners = ownersOf.get(m);
@@ -110,7 +119,7 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
       const shown = owners.find((k) => on && k.id === curKey) || owners[0];
       tail = chip(m, shown) + `<button type="button" class="pa-kmore" data-more="${esc(m)}" aria-expanded="false" aria-label="还有 ${owners.length - 1} 个分组">+${owners.length - 1}</button>`;
     }
-    return `<div class="pa-krow${on ? " on" : ""}"><button type="button" class="pa-kname" data-m="${esc(m)}" data-k="${esc(owners[0].id)}">${esc(m)}${on ? " ✓" : ""}</button>${tail}</div>`;
+    return `<div class="pa-krow${on ? " on" : ""}"><button type="button" class="pa-kname" data-m="${esc(m)}" data-k="${esc(owners[0].id)}" title="${esc(m)}" aria-label="${esc(m)}"${on ? ' aria-current="true"' : ""}><span class="pa-mrow">${modelLabel(m)}${on ? CHECK_MARK : ""}</span></button>${tail}</div>`;
   };
   const row = (m) => selecting ? selRow(m) : multi ? keyRow(m) : plainRow(m);
   const custom = () => {
@@ -125,6 +134,10 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
     });
     box.classList.toggle("pa-kpick", multi || mode !== "model");
     const q = query();
+    if (q !== qLast) {
+      qClosed.clear();
+      qLast = q;
+    }
     if (mode === "model") {
       box.innerHTML = custom() + all.filter(hit).map(row).join("") || none;
     } else if (mode === "cat") {
@@ -135,21 +148,21 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
         const ms = present.filter(hit);
         if (q && !ms.length) continue;
         const id = `c:${c.id}`;
-        const open = !!q || secOpen.has(id);
+        const open = isOpen(id);
         html += `<div class="pa-ksec-wrap">${secHead(id, c.name, present.length, open)}<button type="button" class="pa-icon-btn pa-cat-more" data-catmenu="${esc(c.id)}" aria-label="分类「${esc(c.name)}」的操作">⋯</button></div>${open ? ms.map(row).join("") : ""}`;
       }
       for (const f of fams()) {
         const ms = f.list.filter(hit);
         if (q && !ms.length) continue;
         const id = `f:${f.name}`;
-        const open = !!q || secOpen.has(id);
+        const open = isOpen(id);
         html += secHead(id, f.name, f.list.length, open, tagAuto ? "自动" : "") + (open ? ms.map(row).join("") : "");
       }
       box.innerHTML = custom() + html || none;
     } else {
       box.innerHTML = keys.map((k) => {
         const ms = (k.models || []).filter(hit);
-        const open = !!q || secOpen.has(k.id);
+        const open = isOpen(k.id);
         const kc = !selecting && q && !(k.models || []).includes(q) ? `<button class="pa-mpick-item pa-mpick-custom" style="${ROW_STYLE}" data-m="${esc(q)}" data-k="${esc(k.id)}">使用「${esc(q)}」</button>` : "";
         const items = ms.map((m) => selecting ? selRow(m) : plainRow(m, k)).join("");
         const empty = !ms.length && !kc ? `<p class="pa-hint">${(k.models || []).length ? "没有匹配的模型" : "还没有模型列表，可在搜索框输入模型名称"}</p>` : "";
@@ -172,7 +185,7 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
       bar.querySelector(".pa-selcnt").textContent = editing ? `「${editing.name}」已选 ${sel.size}` : `已选 ${sel.size}`;
       bar.querySelector(".pa-selacts").innerHTML = editing
         ? '<button type="button" class="pa-swpill pa-edit-pill" data-act="cancel">取消</button><button type="button" class="pa-swpill" data-act="save">保存</button>'
-        : `${cats().length ? '<button type="button" class="pa-swpill pa-edit-pill" data-act="addto">加入…</button>' : ""}<button type="button" class="pa-swpill" data-act="newcat">新建分类</button>`;
+        : `${cats().length ? '<button type="button" class="pa-swpill pa-edit-pill" data-act="addto">加入</button>' : ""}<button type="button" class="pa-swpill" data-act="newcat">新建分类</button>`;
     }
   };
   const stopSelect = () => {
@@ -187,7 +200,10 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
   onSearchInput(input, () => paint(), all.length > 150 ? 120 : 0);
   paint();
   // 列表长时窗口固定高度，只滚列表，搜索框和工具条一直在上面
-  await sheet({ title: `${title}（${all.length}）`, body, noFocus: true, cls: `pa-sheet-picker${all.length > 10 ? " pa-sheet-tall" : ""}`, actions: [], onMount: (w) => {
+  // 2.12.30 从模型框点开时是贴着模型框的下拉（从框里长出来），其他入口仍是底部弹窗
+  const anchor = recentAnchor();
+  const drop = !!anchor?.matches?.(".pa-model-btn");
+  await sheet({ title: `${title}（${all.length}）`, body, noFocus: !drop, place: drop ? "pop" : "", anchor: drop ? anchor : null, cls: `pa-sheet-picker${drop ? " pa-pop-model" : all.length > 10 ? " pa-sheet-tall" : ""}`, actions: [], onMount: (w) => {
     body.querySelector(".pa-kview")?.addEventListener("click", (e) => {
       const b = e.target.closest("[data-v]");
       if (!b || b.dataset.v === mode) return;
@@ -217,7 +233,7 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
     // 新建分类：名字就在工具条里填
     const makeCat = () => {
       const name = newInput.value.trim();
-      if (!name) return newInput.focus();
+      if (!name) return softFocus(newInput);
       if (!site.modelCats) site.modelCats = [];
       const c = { id: uid(), name, models: all.filter((m) => sel.has(m)) };
       site.modelCats.push(c);
@@ -257,7 +273,7 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
       if (!sel.size) return toast("先勾选模型", "info");
       if (act === "newcat") {
         newBox.hidden = false;
-        newInput.focus();
+        softFocus(newInput);
         return;
       }
       if (act === "addto") {
@@ -285,7 +301,7 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
       if (cm) {
         const c = cats().find((x) => x.id === cm.dataset.catmenu);
         if (!c) return;
-        const a = await pickBox(`分类「${c.name}」`, [{ label: "编辑模型", sub: "勾选要留下的模型", value: "edit" }, { label: "改名", value: "rename" }, { label: "删除分类", sub: "模型不受影响", value: "del" }]);
+        const a = await pickBox(`分类「${c.name}」`, [{ label: "编辑模型", sub: "勾选要留下的模型", value: "edit" }, { label: "改名", value: "rename" }, { label: "删除分类", sub: "长按删除 · 模型不受影响", value: "del", danger: true, holdDelete: true }]);
         if (a === "edit") {
           selecting = true;
           editing = c;
@@ -300,15 +316,17 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
             saveCats();
           }
         } else if (a === "del") {
-          if (!await confirmBox("删除分类", `删除「${c.name}」？里面的模型不受影响。`, "删除", true)) return;
           site.modelCats = cats().filter((x) => x !== c);
           saveCats();
+          toast(`已删除分类「${c.name}」`, "success");
         }
         return paint();
       }
       const f = e.target.closest("[data-fold]");
       if (f) {
-        secOpen.set(f.dataset.fold, !secOpen.has(f.dataset.fold));
+        const id = f.dataset.fold;
+        if (query()) qClosed.has(id) ? qClosed.delete(id) : qClosed.add(id);
+        else secOpen.set(id, !secOpen.has(id));
         return paint();
       }
       const sr = e.target.closest("[data-sel]");
@@ -324,10 +342,15 @@ async function modelPicker({ site = null, keys = null, list = [], cur = "", curK
         if (b.classList.contains("pa-kname") && b.dataset.m === cur && (ownersOf.get(cur) || []).some((x) => x.id === curKey)) k = curKey;
         picked = { model: b.dataset.m, keyId: k };
       } else picked = b.dataset.m;
-      w.querySelector(".pa-sheet-x").click();
+      w._close(null);
     });
-    box.querySelector(".pa-krow.on, .pa-mpick-item.on")?.scrollIntoView({ block: "center" });
+    // 模型框下拉由 placeRare 定好了滚动位置（当前模型压在模型框上），这里不再居中
+    if (!drop) scrollToView(box.querySelector(".pa-krow.on, .pa-mpick-item.on"));
   } });
+  // 2.8.8 选中后先让窗口收起（约 160 毫秒的淡出），再交给酒馆换模型：酒馆换模型要重算提示词，
+  // 在手机上要占住页面一两秒，同步做时窗口停在屏幕上、点 ✕ 也没反应
+  // 2.15.0 模型框下拉：等选中的那一行收回模型框（RARE_CLOSE）再换，名字落定后整张卡才重画
+  if (picked) await sleep(drop && !reduceMotion() ? RARE_CLOSE : 180);
   return picked;
 }
 // site：传了就能建分类（分类记在站点上）
@@ -338,9 +361,50 @@ function pickModel(list, cur, { title = "选择模型", site = null } = {}) {
 function pickKeyModel(site, cur, { title = "选择模型" } = {}) {
   return modelPicker({ site, keys: site.keys, cur: cur?.model || "", curKey: cur?.keyId || null, title });
 }
+// 2.8.8 中转站的模型名常带标签：「爱琴海」按次vt-gemini-3.1-pro[0.086]。拆成模型名和标签两行显示：
+// 首尾的括号段（[] 【】 () （） 「」 『』）、紧贴在英文模型名前的中文（按次、按量）算标签；拆完没剩下模型名时整名照旧
+const TAG_OPEN = "[【(（「『<《";
+const TAG_CLOSE = { "[": "]", "【": "】", "(": ")", "（": "）", "「": "」", "『": "』", "<": ">", "《": "》" };
+function splitModelName(m) {
+  let s = String(m || "").trim();
+  const head = [], tail = [];
+  for (let guard = 0; guard < 6 && s && TAG_OPEN.includes(s[0]); guard++) {
+    const end = s.indexOf(TAG_CLOSE[s[0]], 1);
+    if (end < 0) break;
+    head.push(s.slice(1, end).trim());
+    s = s.slice(end + 1).trim();
+  }
+  const cjk = /^([㐀-鿿豈-﫿]{1,8})\s*(?=[A-Za-z])/.exec(s);
+  if (cjk) {
+    head.push(cjk[1]);
+    s = s.slice(cjk[0].length);
+  }
+  for (let guard = 0; guard < 6 && s; guard++) {
+    const close = s[s.length - 1];
+    const open = Object.keys(TAG_CLOSE).find((k) => TAG_CLOSE[k] === close);
+    const start = open ? s.lastIndexOf(open, s.length - 2) : -1;
+    if (start <= 0) break;
+    tail.unshift(s.slice(start + 1, -1).trim());
+    s = s.slice(0, start).trim();
+  }
+  if (!s) return { name: String(m || "").trim(), tags: [] };
+  return { name: s, tags: [...head, ...tail].filter(Boolean) };
+}
+// 模型名里的「/」「_」「:」后允许换行（「-」后浏览器本就会换）
+const modelNameHtml = (name) => esc(name).replace(/([/_:])(?=[^\s])/g, "$1<wbr>");
+function modelLabel(m) {
+  const { name, tags } = splitModelName(m);
+  return `<span class="pa-mlabel"><span class="pa-mn">${modelNameHtml(name)}</span>${tags.length ? `<span class="pa-mtags">${tags.map((t) => `<span>${esc(t)}</span>`).join("")}</span>` : ""}</span>`;
+}
+// 换模型按钮里的模型名和分组名，箭头不动
+function setModelBtn(b, m, key = "") {
+  b.querySelector(".pa-mlabel").outerHTML = m ? modelLabel(m) : '<span class="pa-mlabel"><span class="pa-mn">选择模型</span></span>';
+  b.querySelector(".pa-model-key")?.remove();
+  if (key) b.querySelector(".pa-mlabel").insertAdjacentHTML("afterend", `<em class="pa-chip pa-chip-cot pa-model-key">${esc(key)}</em>`);
+}
 // arrow：有模型列表可选时才显示 ▾（2.4.1 当前连接拉取到列表后才出现）
 // key：多密钥站点当前分组的名称，跟在模型名后面
-const modelBtn = (cur, attr, arrow = true, key = "") => `<button class="pa-model-btn" ${attr} title="${esc([cur, key].filter(Boolean).join(" · "))}"><span>${esc(cur || "选择模型")}</span>${key ? `<em class="pa-chip pa-chip-cot pa-model-key">${esc(key)}</em>` : ""}${arrow ? "<i>▾</i>" : ""}</button>`;
+const modelBtn = (cur, attr, arrow = true, key = "") => `<button class="pa-model-btn" ${attr}${arrow ? ' aria-haspopup="listbox" aria-expanded="false"' : ""} title="${esc([cur, key].filter(Boolean).join(" · "))}">${cur ? modelLabel(cur) : '<span class="pa-mlabel"><span class="pa-mn">选择模型</span></span>'}${key ? `<em class="pa-chip pa-chip-cot pa-model-key">${esc(key)}</em>` : ""}${arrow ? `<i class="pa-drop-caret pa-updown" aria-hidden="true">${UPDOWN_SVG}</i>` : ""}</button>`;
 // 2.3.3 推理格式记录：列表里看每个预设记住的设置，点「修改」手动改
 var REASONING_FLAGS = [["auto_parse", "自动解析"], ["add_to_prompts", "添加到提示词"], ["auto_expand", "自动展开"], ["show_hidden", "显示隐藏内容"]];
 const showBreaks = (s) => String(s ?? "").replace(/\r?\n/g, "↵");
@@ -393,6 +457,7 @@ async function editReasoning(name, init, live) {
     title: `推理格式：${name}`,
     body,
     noFocus: true,
+    guardDirty: true,
     actions: [{ label: "取消", value: null }, { label: "保存", kind: "primary", value: (w) => {
       const out = { ...init };
       w.querySelectorAll("[data-k]").forEach((x) => {
@@ -488,7 +553,7 @@ function siteKeysIn(o) {
       if (typeof k === "string") return textKeys(k).map((key) => ({ name: "", key }));
       if (!k || typeof k !== "object") return [];
       const key = String(sitePick(k, SITE_KEY_FIELDS) || "").trim();
-      return [{ name: String(sitePick(k, ["name", "label", "group", "title"]) || "").trim(), key, model: String(sitePick(k, SITE_MODEL_FIELDS) || "").trim(), models: siteModelsOf(sitePick(k, SITE_MODELS_FIELDS)) }];
+      return [{ name: String(sitePick(k, ["name", "label", "group", "title"]) || "").trim(), key, model: String(sitePick(k, SITE_MODEL_FIELDS) || "").trim(), models: siteModelsOf(sitePick(k, SITE_MODELS_FIELDS)), ...(Array.isArray(k.balance) ? { balance: k.balance } : {}) }];
     });
   }
   const one = sitePick(o, SITE_KEY_FIELDS);
@@ -552,6 +617,26 @@ function parseSiteFile(text) {
   walk(data, 0);
   return out;
 }
+// 2.11.5 站点模型跟随当前模型：在酒馆或本扩展里换了模型，使用中站点（当前分组）记的模型一起改，两处显示一致。
+// 酒馆切换预设时会读入预设里存的模型，方案套用、切换连接时网址和模型先后变化，这些过程中不跟随
+var modelSyncHold = 0;
+function holdModelSync(ms) {
+  modelSyncHold = Math.max(modelSyncHold, Date.now() + ms);
+}
+function followLiveModel() {
+  if (Date.now() < modelSyncHold || connApplying > 0 || typeof applying !== "undefined" && applying) return false;
+  const live = liveConnection();
+  if (!live.model) return false;
+  const s = settings();
+  const active = s.sites?.find((x) => x.id === s.activeSiteId);
+  const norm = (u) => String(u || "").replace(/\/+$/, "");
+  if (!active || active.source !== live.source || live.source === "custom" && norm(active.url) !== norm(live.url)) return false;
+  const k = siteKey(active);
+  if (!k || siteMulti(active) && live.secretId && k.secretId !== live.secretId || k.model === live.model) return false;
+  k.model = live.model;
+  saveSettings();
+  return true;
+}
 function keyMaskOf(text) {
   return text.length > 8 ? `${text.slice(0, 3)}…${text.slice(-4)}` : "已保存";
 }
@@ -564,8 +649,9 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
   let liveFetched = null;
   // 2.5.0 测试结果：写在模型那一行下面；换了模型就不显示
   let liveTest = null;
+  let sitesEditing = false;
+  const sitesSel = new Set();
   // 2.5.0 ⋯ 在卡片里原地展开详情，不再弹窗
-  const liveOpen = () => foldGet("live", "detail");
   // 酒馆实际在用的模型（测试用的就是它）
   const usingModel = (live = liveConnection()) => {
     const c = ctx();
@@ -578,7 +664,68 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const fetched = liveFetched && liveFetched.source === live.source && liveFetched.url === (live.url || "") ? liveFetched.models : [];
     return [...new Set([...liveModelOptions(), ...isSame(active, live) ? siteKey(active).models || [] : [], ...fetched])];
   }
+  // 2.8.0 余额：总余额、上一轮、近 24 / 48 小时用量。只在有余额接口的连接类型显示
+  const hm = (t) => {
+    const d = new Date(t);
+    const p2 = (n) => String(n).padStart(2, "0");
+    const today = new Date().toDateString() === d.toDateString();
+    return `${today ? "" : `${d.getMonth() + 1}-${d.getDate()} `}${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  };
+  // 2.8.8 余额三行。2.12.19「三行齐平」：余额（主数值 + 上一轮、24h 用量）……右端查询圆钮；自动（每轮对话后查询、账户设置／填余额）……右端开关；
+  // 每行左边的小标题和右边的控件各对齐一条线。两行包在可收放的 .pa-bal-acc 里，勾「显示余额」时平滑展开、收起
+  let lastBalTotal = "";
+  function balCard(live) {
+    const b = balanceSummary(live);
+    if (!b.supported || !balShown()) return "";
+    const cur = b.last?.cur || "$";
+    const apiBal = b.last && !b.last.unl && b.last.bal != null ? fmtMoney(b.last.bal, cur) : "";
+    const total = apiBal || (b.manual ? fmtMoney(b.manual.amount, b.manual.cur) : b.last?.unl ? "不限额度" : "");
+    const used = b.last ? [`${b.round && !b.round.gen ? "距上次查询" : "上一轮"} ${b.round ? fmtMoney(b.round.v, cur) : "—"}`, `24h ${b.d1.pairs ? fmtMoney(b.d1.sum, cur) : "—"}`] : [];
+    const canSet = !apiBal && b.site;
+    const when = b.busy ? "正在查询…" : b.last ? `${hm(b.last.t)} 更新` : "尚未查询";
+    const manual = !apiBal && b.manual ? '<span class="pa-chip pa-chip-dim" title="手填的余额，按每次查到的用量扣减">手填</span>' : b.last?.acct && apiBal ? '<span class="pa-chip pa-chip-dim" title="站点账户的余额，用系统访问令牌查询">账户</span>' : "";
+    // 2.11.4 中转站：用系统访问令牌查账户余额
+    const links = [canSet ? `<button class="pa-link pa-bal-set" data-a="balset" type="button">${b.manual ? "改余额" : "填余额"}</button>` : "",
+      live.source === "custom" && b.site ? `<button class="pa-link pa-bal-set" data-a="balacct" type="button">账户设置</button>` : ""].filter(Boolean).join("");
+    const sub = used.length ? used.join(" · ") : total ? when : "";
+    return `<div class="pa-bal pa-live-kv" aria-label="余额">
+        <span class="pa-kv-k">余额</span>
+        <div class="pa-kv-v pa-bal-top"><span class="pa-bal-main">${total ? `<b class="pa-bal-total pa-num" title="${esc(when)}">${esc(total)}</b>${manual}` : `<span class="pa-bal-time">${esc(when)}</span>`}${sub ? `<small class="pa-bal-used pa-num" title="${esc(when)}">${esc(sub)}</small>` : ""}</span>
+          <button class="pa-icon-btn pa-bal-q has-morph" data-a="balq" type="button" aria-label="查询余额" title="查询余额（${esc(when)}）"${b.busy ? " disabled" : ""}>${icoMorph(ICON.refresh, b.busy ? "busy" : "idle")}</button></div>
+        ${b.err ? `<p class="pa-live-res bad pa-kv-full">${RES_BAD}${esc(b.err)}</p>` : ""}
+        <span class="pa-kv-k">自动</span>
+        <div class="pa-kv-v pa-bal-acts"><span class="pa-bal-autot">每轮对话后查询${links ? `<span class="pa-bal-links">${links}</span>` : ""}</span><label class="pa-switch pa-bal-auto" title="每轮生成后自动查询余额"><input type="checkbox" data-o="balauto" aria-label="每轮生成后自动查询余额" ${settings().balanceAuto ? "checked" : ""}><i></i></label></div>
+      </div>`;
+  }
+  // 2.11.7 流式输出：开关按「预设 + 站点」记下，切换预设或连接后自动套用
+  // 2.11.8 一行写完：说明只写「跟随预设」或「已单独记录」，预设名、站点名放进提示；开关靠右，与余额的查询按钮同一条边
+  function streamRow() {
+    const combo = streamCombo();
+    if (!combo) return "";
+    const rule = streamRule(combo);
+    const on = liveStream();
+    const tip = rule === null ? `跟随预设「${combo.preset}」里存的设置` : `已记在「${combo.preset}」+「${combo.label}」`;
+    return `<span class="pa-kv-k">流式</span><div class="pa-kv-v pa-stream"><span class="pa-stream-note" title="${esc(tip)}">${rule === null ? "跟随预设" : "已单独记录"}</span>${rule === null ? "" : '<button class="pa-link" data-a="streamforget" type="button" title="不再单独记录，跟随预设">改回跟随</button>'}<label class="pa-switch" title="流式输出（逐字显示）"><input type="checkbox" data-o="livestream" ${on ? "checked" : ""} aria-label="流式输出"><i></i></label></div>`;
+  }
+  // 2.12.19 原地补丁：切换站点、分组、模型时只改变了的字和类名，卡片节点不重建（底色、展开状态、过渡都在）
+  // 换进来的状态胶囊（使用中 ⇄ 切换）轻轻放大入场
+  const chipEnter = (n) => { if (n.matches?.(".pa-swpill, .pa-chip, .pa-site-del")) replay(n, "chip-enter", 260); };
+  // 切换后顶部卡片：内容轻浮入场 + 一次柔绿边线回响
+  let pendingSwap = false;
+  // 测试、拉取进行中（三态图标：闪电 / 转圈 / 勾）
+  let liveBusy = "", liveFlash = "";
+  const flash = (what) => { liveFlash = what; setTimeout(() => { if (liveFlash === what) { liveFlash = ""; setIco(liveBox.querySelector(what === "test" ? ".pa-live-test" : ".pa-live-fetch"), "idle"); } }, 1200); };
+  // 一键查余额：钱包圆钮横向舒展露出进度（1/N …），查完叠化成 ✓ 停 950ms 后收回
+  const wallet = { st: "idle", total: 0, timer: 0 };
+  let busySites = new Set();
   function render() {
+    renderLive();
+    renderSites();
+    renderOpts();
+  }
+  function renderLive() {
+    // 2.11.6 本浏览器里还有没存进酒馆密钥库的系统访问令牌：存进去，别的设备就能用
+    if (multiKeySupported() && sites().some((x) => x.acct && !x.acct.secretId && balAcctLocal(x))) balAcctUpload().then((n) => { if (n) render(); }).catch(() => {});
     const live = liveConnection();
     const s = settings();
     const active = sites().find((x) => x.id === s.activeSiteId);
@@ -600,69 +747,188 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       ak.models = liveModels;
       saveSettings();
     }
-    const modelDiff = ak && live.model && ak.model && live.model !== ak.model;
-    const usedBy = (id) => [...new Set(settings().schemes.filter((sc) => schemeConn(sc)?.siteId === id).map((sc) => sc.preset))];
-    const dot = `<span class="pa-dot ${live.online ? "pa-dot-on" : ""}">${live.online ? "已连接" : "未连接"}</span>`;
-    // 2.4.0：当前连接只留名称、网址、模型；类型、密钥、备注和操作收进 ⋯
-    // 2.4.1：模型旁放「拉取」（中转站）和「测试」；拉取到列表后模型框才出现 ▾
+    followLiveModel();
+    const dot = `<span class="pa-dot pa-tag-ok-pill ${live.online ? "pa-dot-on" : ""}">${live.online ? "已连接" : "未连接"}</span>`;
+    // 2.8.1 当前连接：名称、网址、模型、余额；测试、拉取、编辑为标题行的小图标，编辑一步打开站点窗口
+    // 2.12.19 测试结果放在标题行的槽位里（单行，放不下省略），不撑高卡片
     const sub = live.url || src?.label || "";
-    liveBox.innerHTML = `<div class="pa-row-head"><h3 class="pa-h">当前连接</h3></div>
-        <article class="pa-card pa-site pa-site-on pa-live"${active ? ` data-id="${esc(active.id)}"` : ""}>
-            <header>${dot}<b>${esc(active ? active.name : shortLabel(live.source))}</b>${active ? "" : '<button class="pa-chip pa-chip-dim pa-chip-btn" data-a="capture" title="保存为站点">未保存为站点</button>'}<button class="pa-icon-btn pa-live-more${liveOpen() ? " on" : ""}" data-a="livemore" aria-expanded="${liveOpen()}" aria-label="连接详情" title="连接详情">⋯</button></header>
-            ${sub ? `<div class="pa-live-url" title="${esc(sub)}">${esc(sub)}</div>` : ""}
-            <div class="pa-live-model">${modelBtn(live.model, 'data-a="livemodel"', liveModelList(live).length > 0 || !!ak && siteMulti(active), ak ? keyName(active, ak) : "")}${live.source === "custom" ? `<button class="pa-icon-btn pa-live-fetch" data-a="livefetch" type="button" aria-label="拉取模型列表" title="拉取模型列表">${ICON.refresh}</button>` : ""}<button class="pa-icon-btn pa-live-test" data-a="testmodel" type="button" aria-label="发送测试消息" title="发送测试消息，看选中的模型能不能用">${ICON.bolt}</button></div>
-            ${liveTest && liveTest.model === usingModel(live) && liveTest.source === live.source && liveTest.url === (live.url || "") && liveTest.secretId === (live.secretId || null) ? `<p class="pa-live-res ${liveTest.ok ? "ok" : "bad"}"${liveTest.raw ? ` title="${esc(liveTest.raw)}" data-a="testraw" role="button" tabindex="0"` : ""}>${liveTest.ok ? RES_OK : RES_BAD}${esc(liveTest.text)}</p>` : ""}
-            ${modelDiff ? `<p class="pa-hint pa-live-diff">站点记的是「${esc(ak.model)}」。切换预设后会换回它。<button class="pa-link" data-a="keepmodel">改记为当前模型</button></p>` : ""}
-        ${liveOpen() ? liveDetails(live, active) : ""}
+    const bal = balCard(live);
+    const res = liveTest && liveTest.model === usingModel(live) && liveTest.source === live.source && liveTest.url === (live.url || "") && liveTest.secretId === (live.secretId || null) ? liveTest : null;
+    const testSt = liveBusy === "test" ? "busy" : liveFlash === "test" ? "ok" : "idle";
+    const fetchSt = liveBusy === "fetch" ? "busy" : liveFlash === "fetch" ? "ok" : "idle";
+    const html = `<div class="pa-row-head"><h3 class="pa-h">酒馆当前连接</h3>${balSupported(live.source) ? `<label class="pa-balshow"><input type="checkbox" data-o="balshow" ${balShown() ? "checked" : ""}>显示余额</label>` : ""}</div>
+        <article class="pa-card pa-site pa-site-on pa-live live-card" data-morph-keep${active ? ` data-id="${esc(active.id)}"` : ""}>
+          <div class="live-swap-body">
+            <header>${dot}<b class="pa-live-name" title="${esc(src?.label || live.source || "")}">${esc(active ? active.name : shortLabel(live.source))}</b>${active ? "" : '<button class="pa-chip pa-chip-dim pa-chip-btn" data-a="capture" title="保存为站点">保存为站点</button>'}<span class="pa-live-resslot">${res ? `<span class="pa-live-res ${res.ok ? "ok" : "bad"}"${res.raw ? ` title="${esc(res.raw)}" data-a="testraw" role="button" tabindex="0"` : ` title="${esc(res.text)}"`}>${res.ok ? RES_OK : RES_BAD}${esc(res.text)}</span>` : ""}</span><span class="pa-live-ic">
+              ${live.source === "custom" ? `<button class="pa-icon-btn pa-live-fetch has-morph" data-a="livefetch" type="button" aria-label="拉取模型列表" title="拉取模型列表"${fetchSt === "busy" ? " disabled" : ""}>${icoMorph(ICON.refresh, fetchSt)}</button>` : ""}
+              <button class="pa-icon-btn pa-live-test has-morph" data-a="testmodel" type="button" aria-label="发送测试消息" title="发一句 Hi 测试，看选中的模型能不能用"${testSt === "busy" ? " disabled" : ""}>${icoMorph(ICON.bolt, testSt)}</button>
+              ${active ? `<button class="pa-icon-btn pa-live-edit" data-a="edit" type="button" aria-label="编辑站点" title="编辑站点（网址、密钥、备注、删除）">${ICON.pencil}</button>` : ""}</span></header>
+            ${sub && sub !== src?.label ? `<p class="pa-live-url pa-mono" title="${esc(sub)}">${esc(sub)}</p>` : ""}
+            <div class="pa-live-model model-box">${modelBtn(live.model, 'data-a="livemodel"', liveModelList(live).length > 0 || !!ak && siteMulti(active), ak ? keyName(active, ak) : "")}</div>
+          </div>
+          ${balSupported(live.source) ? `<div class="pa-acc pa-bal-acc${bal ? " open" : ""}">${bal}</div>` : ""}
+          ${(() => { const st = streamRow(); return st ? `<div class="pa-live-kv pa-live-stream">${st}</div>` : ""; })()}
         </article>`;
+    if (liveBox.querySelector(".pa-live")) morphHtml(liveBox, html);
+    else liveBox.innerHTML = html;
+    // 余额刷新：主数值变了就柔绿一闪
+    const tot = liveBox.querySelector(".pa-bal-total");
+    const tv = tot?.textContent || "";
+    if (tot && lastBalTotal && tv !== lastBalTotal) replay(tot, "bal-fresh", 900);
+    lastBalTotal = tv;
+    if (pendingSwap) {
+      if (pendingSwap !== "model") replay(liveBox.querySelector(".live-swap-body"), "is-breathing", 260);
+      pendingSwap = false;
+      replay(liveBox.querySelector(".live-card"), "just-switched", 600);
+    }
+  }
+  function renderSites() {
+    const s = settings();
+    const usedBy = (id) => [...new Set(settings().schemes.filter((sc) => schemeConn(sc)?.siteId === id).map((sc) => sc.preset))];
+    // 2.8.9 编辑站点时左侧出现把手，拖动或按 ↑ ↓ 调整站点顺序。2.12.19 把手槽常驻（平时宽 0），进整理态时滑出来
+    const siteGrip = (x) => `<button type="button" class="pa-key-grip pa-site-grip" data-a="sitegrip" aria-label="「${esc(x.name)}」：拖动或按上下方向键调整顺序" title="拖动调整顺序">${ICON_GRIP}</button>`;
+    const gripSlot = (x) => `<span class="grip-slot">${sitesEditing ? `${siteGrip(x)}<button type="button" class="pa-site-chk${sitesSel.has(x.id) ? " on" : ""}" data-a="sitetoggle" aria-label="选中站点" aria-pressed="${sitesSel.has(x.id)}">${sitesSel.has(x.id) ? "✓" : ""}</button>` : ""}</span>`;
+    const delBtn = (x) => `<button class="pa-icon-btn pa-site-del pa-hold-del" data-a="del" data-hold-site="${esc(x.id)}" type="button" aria-label="长按删除「${esc(x.name)}」" title="长按删除"><svg class="pa-hd-ring" viewBox="0 0 36 36" aria-hidden="true"><circle class="pa-hd-fg" cx="18" cy="18" r="16" pathLength="100"/></svg>${ICON.trash}</button>`;
+    const onChip = '<span class="pa-chip pa-site-on-chip">使用中</span>';
+    const useBtn = '<button class="pa-swpill" data-a="use" type="button">切换</button>';
     // 2.4.0：站点不分组，每个站点一个独立的框（和方案下面的选项一样）
     const siteRow = (x) => {
       const used = usedBy(x.id);
       const on = x.id === s.activeSiteId;
       if (siteMulti(x)) return multiRow(x, on, used);
-      const info = [x.model || "未选模型", x.source === "custom" ? "" : shortLabel(x.source), used.length ? `用于 ${used.join("、")}` : ""].filter(Boolean).join(" · ");
-      return `<div class="pa-sgroup pa-sitecard pa-site${on ? " pa-srow-on" : ""}" data-id="${esc(x.id)}">
-            <div class="pa-srow-main pa-site-name" data-a="edit" title="查看、编辑"><b>${esc(x.name)}</b><small class="pa-site-model">${esc(info)}</small></div>
-            ${on ? '<span class="pa-chip pa-site-on-chip">使用中</span>' : '<button class="pa-swpill" data-a="use" type="button">切换</button>'}</div>`;
+      const st = balShown() ? balSiteState(x) : {};
+      const bal = balSiteText(x);
+      const sub = !balShown() ? x.model ? splitModelName(x.model).name : "未选模型" : st.busy ? "正在查询…" : st.err ? `查询失败：${st.err}` : bal ? `余额 ${bal}` : "余额未知";
+      return `<div class="pa-sgroup pa-sitecard pa-site${on ? " pa-srow-on" : ""}${sitesEditing && sitesSel.has(x.id) ? " is-selected" : ""}" data-id="${esc(x.id)}">
+            ${gripSlot(x)}<div class="pa-srow-main pa-site-name site-main" data-a="edit" role="button" tabindex="${sitesEditing ? -1 : 0}" aria-label="编辑「${esc(x.name)}」" title="${esc([x.model || "未选模型", used.length ? `用于 ${used.join("、")}` : "", st.err ? `余额查询失败：${st.err}` : ""].filter(Boolean).join(" · "))}"><b>${esc(x.name)}</b><small class="pa-site-model pa-num${st.err && !st.busy ? " pa-site-bad" : ""}">${esc(sub)}</small></div>
+            <span class="site-actions">${sitesEditing ? delBtn(x) : on ? onChip : useBtn}</span></div>`;
     };
-    // 2.5.0 多密钥站点：左边小三角，点开每个分组一行，各有「切换」；折起时小字是当前分组和模型
+    // 2.5.0 多密钥站点：点开每个分组一行，各有「切换」；折起时小字是当前分组和模型。
+    // 2.12.19 收起时行尾除「N 组 ▸」外还有「切换」（切到上次用的分组）；整理态下分组收起、只留垃圾桶
     const multiRow = (x, on, used) => {
-      const open = foldGet("sites", x.id);
+      const open = foldGet("sites", x.id) && !sitesEditing;
       const k = siteKey(x);
-      const info = [on ? `${keyName(x, k)} · ${k.model || "未选模型"}` : "", x.source === "custom" ? "" : shortLabel(x.source), used.length ? `用于 ${used.join("、")}` : ""].filter(Boolean).join(" · ");
-      const lines = open ? `<div class="pa-klines">${x.keys.map((y) => {
+      const bal = balSiteText(x);
+      // 2.11.12 查全部站点时各分组分别查：折起时写查询中、失败几组；展开后每个分组写自己的余额。
+      // 账户余额只查一次、手填余额各分组共用，都只写在上面
+      const sts = balShown() ? x.keys.map((y) => balSiteState(x, y)) : [];
+      const acct = !!balAcctOf(balLiveOf(x, k));
+      const allBusy = sts.some((y) => y.busy);
+      const nBad = allBusy ? 0 : sts.filter((y) => y.err).length;
+      const balInfo = !balShown() ? "" : allBusy ? "正在查询…" : bal ? `余额 ${bal}` : "余额未知";
+      const bad = nBad ? `<span class="pa-site-bad">${acct ? "查询失败" : `${nBad} 组查询失败`}</span>` : "";
+      const info = [on ? esc(keyName(x, k)) : "", balInfo && esc(balInfo), bad].filter(Boolean).join(" · ");
+      const lines = open ? `<div class="pa-klines pa-acc open">${x.keys.map((y, i) => {
         const cur = on && y.id === k.id;
-        return `<div class="pa-kline${cur ? " pa-srow-on" : ""}" data-k="${esc(y.id)}" data-a="edit"><div class="pa-srow-main"><b>${esc(keyName(x, y))}</b><small>${esc(y.model || "未选模型")}</small></div>${cur ? '<span class="pa-chip pa-site-on-chip">使用中</span>' : '<button class="pa-swpill" data-a="use" type="button">切换</button>'}</div>`;
+        const ys = !acct && sts[i] || {};
+        const yt = !ys.busy && !ys.err && balShown() && !acct && !x.manualBalance ? balSiteText(x, y) : "";
+        const yb = ys.busy ? "正在查询…" : ys.err ? `<span class="pa-site-bad">查询失败：${esc(ys.err)}</span>` : yt ? `余额 ${esc(yt)}` : "";
+        return `<div class="pa-kline${cur ? " pa-srow-on" : ""}" data-k="${esc(y.id)}" data-a="edit"><div class="pa-srow-main"><b>${esc(keyName(x, y))}</b><small class="pa-num"${ys.err ? ` title="${esc(ys.err)}"` : ""}>${[esc(y.model || "未选模型"), yb].filter(Boolean).join(" · ")}</small></div><span class="site-actions">${cur ? onChip : useBtn}</span></div>`;
       }).join("")}</div>` : "";
       // 和单密钥站点一样：点「切换」切换，点右边「N 组」展开、收起，点其他地方打开编辑窗口
-      return `<div class="pa-sgroup pa-sitecard pa-site pa-site-multi${on ? " pa-srow-on" : ""}${open ? " open" : ""}" data-id="${esc(x.id)}">
-            <div class="pa-site-mhead" data-a="edit" role="button" tabindex="0" aria-label="编辑「${esc(x.name)}」">
-            <div class="pa-srow-main"><b>${esc(x.name)}</b>${info ? `<small class="pa-site-model">${esc(info)}</small>` : ""}</div>
-            ${on ? '<span class="pa-chip pa-site-on-chip">使用中</span>' : ""}<button class="pa-swpill pa-fold-pill" data-a="sitefold" type="button" aria-expanded="${open}" aria-label="${x.keys.length} 个分组，${open ? "收起" : "展开"}">${x.keys.length} 组 ${open ? "▾" : "▸"}</button></div>${lines}</div>`;
+      return `<div class="pa-sgroup pa-sitecard pa-site pa-site-multi${sitesEditing && sitesSel.has(x.id) ? " is-selected" : ""}${on ? " pa-srow-on" : ""}${open ? " open" : ""}" data-id="${esc(x.id)}">
+            <div class="pa-site-mhead site-main" data-a="edit" role="button" tabindex="${sitesEditing ? -1 : 0}" aria-label="编辑「${esc(x.name)}」">
+            ${gripSlot(x)}<div class="pa-srow-main"><b>${esc(x.name)}</b>${info ? `<small class="pa-site-model pa-num">${info}</small>` : ""}</div>
+            <span class="site-actions">${sitesEditing ? delBtn(x) : `${on ? onChip : useBtn}<button class="pa-swpill pa-fold-pill" data-a="sitefold" type="button" aria-expanded="${open}" aria-label="${x.keys.length} 个分组，${open ? "收起" : "展开"}"><span>${x.keys.length} 组</span><span class="fold-caret" aria-hidden="true">${FOLD_SVG}</span></button>`}</span></div>${lines}</div>`;
     };
+    // 2.12.19 标题右边：[钱包]（能查余额时）[＋][⋯]，都是 32px 圆钮；⋯ 里是排序与删除、导入、导出。
+    // 整理态：[＋] 加钉在 ⋯ 原位的「完成」，右边界、高度不变
+    const n = sites().length;
+    if (!n) sitesEditing = false;
+    const balAll = balShown() && sites().some((x) => balSupported(x.source));
+    const allBusy = !!BAL.all;
+    const wst = allBusy ? "busy" : wallet.st === "ok" ? "ok" : "idle";
+    const left = BAL.all?.size || 0;
+    const wlabel = allBusy ? `${Math.max(0, wallet.total - left)}/${Math.max(wallet.total, left)}` : wallet.st === "ok" || wallet.st === "closing" ? "已更新" : "";
+    const balAllBtn = balAll ? `<button class="pa-head-ico pa-balall wallet-btn has-morph${wst !== "idle" ? " is-open" : ""}" data-a="balall" type="button" aria-label="${allBusy ? "正在查询全部站点的余额" : "查询全部站点的余额"}" title="查询全部站点的余额"${allBusy ? " disabled" : ""}>${icoMorph(ICON.wallet, wst)}<span class="wallet-lbl-slot"><span class="wallet-lbl pa-num">${wlabel}</span></span></button>` : "";
+    const addBtn = `<button class="pa-head-ico pa-head-add" data-a="new" type="button" aria-label="添加站点" title="添加站点">${ICON.plus}</button>`;
+    const editBtn = n ? `<button class="pa-head-ico" data-a="sitesedit" type="button" aria-label="排序与删除站点" title="排序与删除站点">${ICON.pencil}</button>` : "";
+    const selCnt = sitesSel.size;
+    const allSel = n > 0 && sites().every((x) => sitesSel.has(x.id));
+    // 2.24.0 小铅笔左移拉出胶囊（同正则删除键变形交互）：左侧伸出「全选 / 导入 / 导出」，再点小铅笔收起退出
+    const editMorph = n ? `<div class="pa-edit-morph${sitesEditing ? " open" : ""}">
+      <div class="pa-em-drawer" aria-hidden="${!sitesEditing}">
+        <button type="button" class="pa-em-btn" data-a="sitesall">${allSel ? "全不选" : "全选"}</button>
+        <button type="button" class="pa-em-btn" data-a="importsites">导入</button>
+        <button type="button" class="pa-em-btn${selCnt ? " on" : ""}" data-a="exportsitesnow">导出${selCnt ? `(${selCnt})` : ""}</button>
+        <button type="button" class="pa-em-trash pa-hold-del-batch${selCnt ? " ready" : ""}" data-a="delsiteshint"${selCnt ? "" : " disabled"} aria-label="长按批量删除已选站点" title="${selCnt ? "长按删除已选站点" : "先勾选要删除的站点"}"><svg class="pa-hd-ring" viewBox="0 0 36 36" aria-hidden="true"><circle class="pa-hd-fg" cx="18" cy="18" r="15.5" pathLength="100"/></svg>${ICON.trash}</button>
+      </div>
+      <button class="pa-head-ico pa-em-trig${sitesEditing ? " on" : ""}" data-a="${sitesEditing ? "sitesdone" : "sitesedit"}" type="button" aria-pressed="${sitesEditing}" aria-label="${sitesEditing ? "完成编辑" : "编辑、导入导出站点"}" title="${sitesEditing ? "完成" : "编辑、导入导出"}">${ICON.pencil}</button>
+    </div>` : "";
+    const headBtns = `<span class="pa-head-idle${sitesEditing ? " is-out" : ""}">${balAllBtn}${addBtn}</span>${editMorph}`;
+    // 绑定站点原位长按删除事件（只绑一次）
+    if (!sitesBox._siteDelBound) {
+      sitesBox._siteDelBound = true;
+      sitesBox.addEventListener("pa-sites-batch-del", () => {
+        const picked = sites().filter((x) => sitesSel.has(x.id));
+        if (!picked.length) return;
+        const snapSites = JSON.parse(JSON.stringify(sites()));
+        const snapActive = settings().activeSiteId;
+        for (const t of picked) dropSite(t);
+        sitesSel.clear();
+        window.__paPushUndo?.(`批量删除 ${picked.length} 个站点`, () => {
+          settings().sites = snapSites;
+          settings().activeSiteId = snapActive;
+          saveSettings();
+          render();
+        });
+        toast(`已删除 ${picked.length} 个站点（酒馆密钥库中的密钥不会删除，可点顶栏撤销）`, "success");
+        if (!sites().length) sitesEditing = false;
+        render();
+      });
+      sitesBox.addEventListener("pa-site-hold-del", (ev) => {
+        const sid = ev.detail?.siteId;
+        const target = sites().find((x) => x.id === sid);
+        if (!target) return;
+        const snapSites = JSON.parse(JSON.stringify(sites()));
+        const snapActive = settings().activeSiteId;
+        dropSite(target);
+        sitesSel.delete(sid);
+        window.__paPushUndo?.(`删除站点「${target.name}」`, () => {
+          settings().sites = snapSites;
+          settings().activeSiteId = snapActive;
+          saveSettings();
+          render();
+        });
+        toast(`已删除「${target.name}」（酒馆密钥库中的密钥不会删除，可点顶栏撤销）`, "success");
+        render();
+      });
+    }
+    const html = `
+        <div class="pa-row-head"><h3 class="pa-h">站点${n ? whyBtn("sites") : ""}</h3><div class="pa-head-btns">${headBtns}</div></div>
+        ${n ? `${whyNote("sites", sitesEditing ? "按住左侧把手拖动调整顺序，点垃圾桶删除站点。" : `点站点名修改详情、填余额。${balAll ? "点钱包查询全部站点的余额。" : ""}点 ⋯ 排序、删除站点，或导入、导出站点文件。导出的文件可在重装、换设备后导入。`)}<div class="pa-site-list">${sites().map(siteRow).join("")}</div>` : '<p class="pa-empty">暂无站点。可点 ＋ 添加、<span class="pa-nobr"><button class="pa-link" data-a="importsites" type="button">从文件导入</button>，</span>或保存上方的当前连接。</p>'}
+        <input type="file" accept=".json,application/json,text/plain" data-import-sites hidden>`;
+    // 站点顺序、个数不变时原地补丁；增删、导入、排序后整块重画
+    const sig = `${sites().map((x) => x.id).join(",")}|${n}`;
+    sitesBox.classList.toggle("is-curating", sitesEditing);
+    if (sitesBox._sig === sig && sitesBox.querySelector(".pa-row-head")) morphHtml(sitesBox, html, chipEnter);
+    else sitesBox.innerHTML = html;
+    sitesBox._sig = sig;
+    // 查全部余额时：哪个站点刚查完，那张卡轻轻泛一下淡绿
+    const nowBusy = new Set(balShown() ? sites().filter((x) => (siteMulti(x) ? x.keys : [x]).some((y) => balSiteState(x, y).busy)).map((x) => x.id) : []);
+    for (const id of busySites) if (!nowBusy.has(id)) replay(sitesBox.querySelector(`.pa-sitecard[data-id="${CSS.escape(id)}"]`), "bal-breath", 700);
+    busySites = nowBusy;
+  }
+  function renderOpts() {
+    const s = settings();
     const info = (t, d) => `<div class="pa-srow"><div class="pa-srow-main"><b>${t}</b><small>${d}</small></div></div>`;
     const follow = s.reasoningFollowPreset === true;
     const rows = follow ? reasoningRows() : [];
     const kept = Object.keys(s.reasoningByPreset || {}).length;
     const reasoningBody = follow
       ? rows.map(reasoningRow).join("") + '<button class="pa-srow pa-optadd" data-a="reasoningadd" type="button">＋ 给其他预设设置</button>'
-      : info("开启后", "离开预设时记下推理格式，切回时恢复") + (kept ? `<div class="pa-srow"><div class="pa-srow-main"><b>已记住 ${kept} 个预设</b></div><button class="pa-btn pa-btn-s pa-btn-danger-soft" data-a="reasoningclear">清除</button></div>` : "");
-    sitesBox.innerHTML = `
-        <div class="pa-row-head"><h3 class="pa-h">站点${sites().length ? whyBtn("sites") : ""}</h3><div class="pa-head-btns">
-          <label class="pa-btn pa-btn-s pa-head-btn pa-file" title="从 JSON 文件导入站点和密钥">导入<input type="file" accept=".json,application/json,text/plain" data-import-sites hidden></label>
-          ${sites().length ? '<button class="pa-btn pa-btn-s pa-head-btn" data-a="exportsites" type="button" title="把站点和密钥存成 JSON 文件">导出</button>' : ""}
-          <button class="pa-btn pa-btn-s pa-head-btn" data-a="new" type="button">＋ 添加站点</button></div></div>
-        ${sites().length ? `${whyNote("sites", "点站点名编辑或删除。导出的文件可在重装、换设备后导入。")}${sites().map(siteRow).join("")}` : '<p class="pa-empty">暂无站点。可添加、导入，或保存上方的当前连接。</p>'}`;
+      : info("开启后", "离开预设时记下推理格式，切回时恢复") + (kept ? `<div class="pa-srow"><div class="pa-srow-main"><b>已记住 ${kept} 个预设</b></div><button class="pa-btn pa-btn-s pa-btn-danger-soft pa-hdel pa-hdel-hard" data-a="reasoningclear" data-hdel="hard">清除</button></div>` : "");
+    if (optsBox === sitesBox) return;
     optsBox.innerHTML = `
         ${optCard("chattoast", `<input type="checkbox" data-o="chattoast" aria-label="换角色或聊天时，提示当前预设和模型" ${s.chatToast !== false ? "checked" : ""}>`, "换角色或聊天时，提示当前预设和模型", 0,
           info("换角色或聊天", "弹出当前预设和模型，3 秒后消失") + info("换预设", "API 不变") + info("切换方案", "预设、条目开关、人设一起换；方案记了 API 的也换"))}
         ${optCard("reasoning", `<input type="checkbox" data-o="reasoningfollow" aria-label="切换预设时，同时切换推理格式" ${follow ? "checked" : ""}>`, "切换预设时，同时切换推理格式", rows.length, reasoningBody)}`;
   }
-  // 2.4.0 选项行：只有方框管勾选，点这一行其他地方展开
+  // 2.4.0 选项行：点这一行展开说明。2.12.16 左边箭头加标题展开，右边独立的开关（和「自动备份」一致）
   function optCard(key, check, label, count, body) {
     const on = foldGet("opts", key);
     return `<section class="pa-sgroup pa-optgroup${on ? " open" : ""}" data-w="${key}">
-        <header class="pa-sghead pa-opthead" data-a="optfold" tabindex="0" aria-expanded="${on}"><label class="pa-optcheck">${check}</label><span class="pa-optlabel">${label}</span>${count ? `<span class="pa-optcount">${count}</span>` : ""}<span class="pa-sgcaret">${on ? "▾" : "▸"}</span></header>
+        <header class="pa-sghead pa-opthead" data-a="optfold" role="button" tabindex="0" aria-expanded="${on}"><span class="pa-sgcaret pa-acc-caret" aria-hidden="true">${FOLD_SVG}</span><span class="pa-optlabel">${label}</span>${count ? `<span class="pa-optcount">${count}</span>` : ""}<label class="pa-switch pa-optcheck">${check}<i></i></label></header>
         ${on ? `<div class="pa-sgbody">${body}</div>` : ""}</section>`;
   }
   // 跟随开着时，当前预设的记录就是酒馆现在的设置（离开时会照它记下），所以显示实时值，不给删除
@@ -678,24 +944,8 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const tag = showBreaks(x.r.prefix).trim();
     return `<div class="pa-srow pa-rrow${x.cur ? " pa-srow-on" : ""}" data-name="${esc(x.name)}">
           <div class="pa-srow-main"><b title="${esc(x.name)}">${esc(x.name)}</b>${x.cur ? '<span class="pa-chip">当前</span>' : ""}<small class="pa-rfmt" title="${esc(reasoningSummary(x.r))}"><code class="pa-rtag">${esc(tag || "无前缀")}</code><span class="pa-rauto${x.r.auto_parse ? " on" : ""}">${x.r.auto_parse ? "自动解析" : "不解析"}</span></small></div>
-          <button class="pa-btn pa-btn-s" data-a="reasoningedit">修改</button>${x.cur ? "" : '<button class="pa-btn pa-btn-s pa-btn-danger-soft" data-a="reasoningdel">删除</button>'}
+          <button class="pa-btn pa-btn-s" data-a="reasoningedit">修改</button>${x.cur ? "" : '<button class="pa-btn pa-btn-s pa-btn-danger-soft pa-hdel" data-a="reasoningdel" data-hdel="soft">删除</button>'}
         </div>`;
-  }
-  // ⋯：当前连接的完整信息和操作
-  // ⋯ 展开的详情：类型、密钥、备注和操作（网址上面已经有了）
-  function liveDetails(live, active) {
-    const source = active ? active.source : live.source;
-    const mask = (x) => x.keyMask || (x.secretId ? "已保存" : "使用当前密钥");
-    const ak = active ? siteKey(active) : null;
-    const key = active ? siteMulti(active) ? `${keyName(active, ak)}：${mask(ak)}（共 ${active.keys.length} 个分组）` : mask(active) : live.secretMask;
-    const acts = active
-      ? '<button class="pa-swpill pa-danger-pill" data-a="del" type="button">删除</button><button class="pa-swpill" data-a="edit" type="button">编辑</button>'
-      : '<button class="pa-swpill" data-a="capture" type="button">保存为站点</button>';
-    return `<div class="pa-live-detail"><dl class="pa-site-dl">
-          <dt>类型</dt><dd>${esc(SOURCES[source]?.label || source || "—")}</dd>
-          ${key ? `<dt>密钥</dt><dd>${esc(key)}</dd>` : ""}
-          ${active?.note ? `<dt>备注</dt><dd>${esc(active.note)}</dd>` : ""}
-        </dl><div class="pa-live-acts">${acts}</div></div>`;
   }
   async function getModels(site) {
     return withSiteKey(site, () => fetchModelList(site));
@@ -718,6 +968,13 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
   const failMsg = (site, k) => `「${keyName(site, k)}」密钥请求失败（额度用完或已失效）`;
   // 编辑窗口里的一个密钥：已有的带着密钥库编号、模型；新加的只有编号
   const blankKey = () => ({ id: uid(), name: "", secretId: null, keyMask: "", localKey: false, model: "", models: [] });
+  function dropSite(site) {
+    trashAdd("site", site.name || "未命名站点", structuredClone(site), site.url ? hostOf(site.url) : SOURCES[site.source]?.label || "API 站点");
+    settings().schemes.filter((sc) => schemeConn(sc)?.siteId === site.id).forEach((sc) => { sc.conn = { ...schemeConn(sc), siteId: null }; delete sc.siteId; });
+    settings().sites = sites().filter((x) => x.id !== site.id);
+    if (settings().activeSiteId === site.id) settings().activeSiteId = null;
+    saveSettings();
+  }
   async function editSite(site) {
     const isNew = !site;
     const s = site ? structuredClone(site) : { id: uid(), name: "", source: "custom", url: "", model: "", models: [], secretId: null, keyMask: "", note: "" };
@@ -731,7 +988,11 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
             <div class="pa-field"><span class="pa-keyhead">密钥<button class="pa-icon-btn pa-key-add" data-f="keyadd" type="button" aria-label="加一个密钥" title="加一个密钥（同一站点的其他分组）">＋</button></span><div class="pa-keys" data-f="keys"></div></div>
             <div class="pa-field"><span>模型</span>${modelBtn(s.model, 'data-f="modelbtn" type="button"')}<input type="hidden" data-f="model" value="${esc(s.model || "")}"></div>
             <button class="pa-btn pa-btn-soft" data-f="fetch" type="button" data-show="custom">获取模型列表</button>
-            <label class="pa-field"><span>备注</span><input class="pa-input" data-f="note" value="${esc(s.note || "")}" placeholder="例如：月卡至 11 月"></label>
+            ${balShown() ? `<div class="pa-field pa-acct" data-show="custom"><span class="pa-keyhead">账户余额查询${s.acct ? '<button class="pa-link pa-acct-off" data-f="acctoff" type="button">停用</button>' : ""}</span>
+              <div class="pa-acct-row"><input class="pa-input pa-num pa-acct-uid" data-f="uid" value="${esc(s.acct?.uid || "")}" placeholder="用户 ID" aria-label="用户 ID" inputmode="numeric" autocomplete="off"><input class="pa-input pa-acct-tok" data-f="token" type="password" style="${KEY_INPUT_STYLE}" placeholder="${s.acct ? "系统访问令牌已保存，留空不改" : "系统访问令牌"}" aria-label="系统访问令牌" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+              <small class="pa-hint" data-f="accthint">${s.acct ? "已开启：查的是整个账户的余额，各个密钥共用。" : "NewAPI、OneAPI 类中转站：在站点网页「个人设置」生成系统访问令牌，用户 ID 在同一页。填好后查整个账户的余额，密钥不限额度时也能查到。"}</small></div>` : ""}
+            <label class="pa-field"${balShown() ? "" : " hidden"}><span>手填余额</span><input class="pa-input pa-num" data-f="bal" value="${esc(s.manualBalance ? fmtMoney(s.manualBalance.amount, s.manualBalance.cur) : "")}" placeholder="接口查不到余额时填，如 50、¥300" inputmode="decimal" autocomplete="off"><small class="pa-hint">按每次查到的用量自动扣减；充值后改成新的余额。</small></label>
+            <label class="pa-field"><span>备注</span><textarea class="pa-input pa-note" data-f="note" rows="1" placeholder="例如：月卡至 11 月">${esc(s.note || "")}</textarea></label>
             <p class="pa-hint">${multiKeySupported() ? "密钥存入酒馆密钥库，本扩展只记录编号。" : "酒馆版本较旧，没有密钥库。密钥只保存在这个浏览器里，不写进酒馆设置文件；换设备、换浏览器需要重新填写。"}</p>
         </div>`);
     const keysBox = body.querySelector("[data-f=keys]");
@@ -762,8 +1023,8 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
         const ph = hasKey(k) ? (k.keyMask ? `${k.keyMask} · 留空不改` : "不修改请留空") : many ? "粘贴密钥，可多行" : "留空则使用酒馆当前密钥，可多行粘贴";
         const cnt = (k.models || []).length ? `<span class="pa-key-cnt" title="拉取到的模型">✓ ${k.models.length}</span>` : "";
         return `<div class="pa-keyrow" data-k="${esc(k.id)}">
-            ${many ? `<span class="pa-key-grip" aria-hidden="true" title="拖动调顺序，排在上面的优先">⋮⋮</span><input class="pa-input pa-key-name" data-f="keyname" value="${esc(k.name)}" placeholder="密钥 ${i + 1}" aria-label="密钥 ${i + 1} 的名称（分组名，可不填）">` : ""}
-            <input class="pa-input pa-key-val" data-f="key" type="${shown.has(k.id) ? "text" : "password"}" style="${KEY_INPUT_STYLE}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${esc(ph)}" aria-label="${many ? `密钥 ${i + 1}` : "密钥"}" value="${esc(typed.get(k.id) || shown.has(k.id) && revealed.get(k.id) || "")}">
+            ${many ? `<button type="button" class="pa-key-grip" aria-label="密钥 ${i + 1}：拖动或按上下方向键调整顺序" title="拖动调顺序，排在上面的优先">${ICON_GRIP}</button><input class="pa-input pa-key-name" data-f="keyname" value="${esc(k.name)}" placeholder="密钥 ${i + 1}" aria-label="密钥 ${i + 1} 的名称（分组名，可不填）">` : ""}
+            <input class="pa-input pa-key-val" data-f="key" type="${shown.has(k.id) ? "text" : "password"}" style="${KEY_INPUT_STYLE}" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${esc(ph)}" aria-label="${many ? `密钥 ${i + 1}` : "密钥"}" value="${esc(typed.get(k.id) || shown.has(k.id) && revealed.get(k.id) || "")}">
             <button class="pa-icon-btn pa-key-eye${shown.has(k.id) ? " on" : ""}" data-f="keyeye" type="button" aria-pressed="${shown.has(k.id)}" aria-label="${shown.has(k.id) ? "隐藏密钥" : "显示密钥"}" title="${shown.has(k.id) ? "隐藏密钥" : "显示密钥"}">${ICON.eye}</button>
             ${shown.has(k.id) && (typed.get(k.id) || revealed.get(k.id)) ? `<button class="pa-icon-btn pa-key-copy" data-f="keycopy" type="button" aria-label="复制密钥" title="复制密钥">${ICON.copy}</button>` : ""}
             ${cnt}${many ? `<button class="pa-icon-btn pa-key-del" data-f="keydel" type="button" aria-label="删除这个密钥" title="删除这个密钥">✕</button>` : ""}
@@ -786,9 +1047,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       const b = w.querySelector("[data-f=modelbtn]");
       const kn = ks.length > 1 ? keyName(viewSite(), k) : "";
       b.title = [m, kn].filter(Boolean).join(" · ");
-      b.querySelector("span").textContent = m || "选择模型";
-      b.querySelector(".pa-model-key")?.remove();
-      if (kn) b.querySelector("span").insertAdjacentHTML("afterend", `<em class="pa-chip pa-chip-cot pa-model-key">${esc(kn)}</em>`);
+      setModelBtn(b, m, kn);
     };
     const readModel = (w) => w.querySelector("[data-f=model]").value.trim();
     const read = (w) => {
@@ -798,9 +1057,15 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
         source: w.querySelector("[data-f=source]").value,
         url: w.querySelector("[data-f=url]").value.trim(),
         model: readModel(w),
-        note: w.querySelector("[data-f=note]").value.trim()
+        note: w.querySelector("[data-f=note]").value.trim(),
+        bal: w.querySelector("[data-f=bal]").value.trim(),
+        uid: w.querySelector("[data-f=uid]")?.value.trim() || "",
+        token: w.querySelector("[data-f=token]")?.value.trim().replace(/^Bearer\s+/i, "") || "",
+        acctOff
       };
     };
+    // 2.11.15 账户余额查询的「停用」：保存时才删令牌
+    let acctOff = false;
     // 这个对话框里存进密钥库的新密钥。取消时删掉；同一个对话框里换过、删掉的，旧的也删掉
     const madeKeys = [];
     const madeLocal = [];
@@ -834,18 +1099,23 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const r = await sheet({
       title: isNew ? "添加站点" : `编辑「${s.name}」`,
       body,
-      wide: true,
       noFocus: !isNew,
+      guardDirty: (w) => JSON.stringify([read(w), ks.map((k) => [k.id, k.name, typed.get(k.id) || ""])]),
       onMount: (w) => {
         sync(w);
         setModel(w, (ks.find((x) => x.id === curKey) || ks[0]).model || "");
         w.querySelector("[data-f=source]").addEventListener("change", () => sync(w));
+        w.querySelector("[data-f=acctoff]")?.addEventListener("click", (e) => {
+          acctOff = !acctOff;
+          e.currentTarget.textContent = acctOff ? "不停用" : "停用";
+          w.querySelector("[data-f=accthint]").textContent = acctOff ? "保存后停用，删除保存的令牌；改回按密钥查余额。" : "已开启：查的是整个账户的余额，各个密钥共用。";
+          w.querySelector("[data-f=uid]").disabled = w.querySelector("[data-f=token]").disabled = acctOff;
+        });
         w.querySelector("[data-f=keyadd]").addEventListener("click", () => {
           syncTyped();
           ks.push(blankKey());
           paintKeys();
           setModel(w, readModel(w));
-          keysBox.querySelector(".pa-keyrow:last-of-type [data-f=key]")?.focus();
         });
         // 眼睛：显示、隐藏密钥。刚填的直接看；已保存的，用本浏览器留的那份，没有再问酒馆
         keysBox.addEventListener("click", async (e) => {
@@ -915,37 +1185,21 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
           setModel(w, readModel(w));
           toast(`已拆成 ${lines.length} 个密钥，可在左边填分组名`, "success");
         });
-        // 按住 ⋮⋮ 拖动调顺序（排在上面的优先）
-        keysBox.addEventListener("pointerdown", (e) => {
-          const grip = e.target.closest(".pa-key-grip");
-          if (!grip) return;
-          e.preventDefault();
-          keyNote.clear();
-          keysBox.querySelectorAll(".pa-key-note").forEach((n) => n.remove());
+        // 2.8.9 按住把手拖动调顺序（排在上面的优先），也可聚焦把手后按 ↑ ↓
+        dragSort(keysBox, { grip: ".pa-key-grip", row: ".pa-keyrow", onDrop: (from, to, how) => {
           syncTyped();
-          const row = grip.closest(".pa-keyrow");
-          row.classList.add("pa-dragging");
-          grip.setPointerCapture?.(e.pointerId);
-          const move = (ev) => {
-            const rows = [...keysBox.querySelectorAll(".pa-keyrow")];
-            const over = rows.find((x) => x !== row && ev.clientY < x.getBoundingClientRect().top + x.offsetHeight / 2);
-            if (over) {
-              if (over !== row.nextElementSibling) keysBox.insertBefore(row, over);
-            } else if (row !== keysBox.lastElementChild) keysBox.append(row);
-          };
-          const up = () => {
-            grip.removeEventListener("pointermove", move);
-            grip.removeEventListener("pointerup", up);
-            grip.removeEventListener("pointercancel", up);
-            const order = [...keysBox.querySelectorAll(".pa-keyrow")].map((x) => x.dataset.k);
-            ks.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-            paintKeys();
-            setModel(w, readModel(w));
-          };
-          grip.addEventListener("pointermove", move);
-          grip.addEventListener("pointerup", up);
-          grip.addEventListener("pointercancel", up);
-        });
+          keyNote.clear();
+          moveItem(ks, from, to);
+          paintKeys();
+          setModel(w, readModel(w));
+          if (how.keyboard) keysBox.querySelectorAll(".pa-key-grip")[to]?.focus();
+        } });
+        // 2.9.1 备注随内容增高，长备注在手机上完整显示
+        const note = w.querySelector("[data-f=note]");
+        const fitNote = () => { note.style.height = "auto"; note.style.height = note.scrollHeight + 2 + "px"; };
+        note.addEventListener("input", fitNote);
+        requestAnimationFrame(fitNote);
+        setTimeout(fitNote, 350);
         w.querySelector("[data-f=modelbtn]").addEventListener("click", async () => {
           syncTyped();
           const view = viewSite();
@@ -976,11 +1230,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
               const n = new Set(use.flatMap((k) => k.models || [])).size;
               if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}密钥请求失败（额度用完或已失效）`, "warning");
               if (ok && n) {
-                toast(`已获取 ${n} 个模型`, "success");
-                const m = await pickKeyModel(view, { keyId: curKey, model: v.model });
-                s.modelView = view.modelView;
-                if (view.modelCats) s.modelCats = view.modelCats;
-                if (m) setModel(w, m.model, m.keyId);
+                toast(`已获取 ${n} 个模型，可在上方「模型」中选用`, "success");
               } else if (ok) toast("站点未返回模型，可手动输入模型名称", "warning");
             } else {
               const k = use[0];
@@ -988,9 +1238,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
               k.models = models;
               paintKeys();
               if (models.length) {
-                toast(`已获取 ${models.length} 个模型`, "success");
-                const m = await pickModel(models, v.model, { site: s });
-                if (m) setModel(w, m);
+                toast(`已获取 ${models.length} 个模型，可在上方「模型」中选用`, "success");
               }
               else toast("站点未返回模型，可手动输入模型名称", "warning");
             }
@@ -1001,7 +1249,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
           btn.textContent = "获取模型列表";
         });
       },
-      actions: [...isNew ? [] : [{ label: "删除", kind: "danger-soft", value: "del" }], { label: "取消", value: null }, {
+      actions: [...isNew ? [] : [{ label: "删除", kind: "danger-soft", value: "del", holdDelete: true }], { label: "取消", value: null }, {
         label: "保存",
         kind: "primary",
         validate: (w) => {
@@ -1014,6 +1262,15 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
             toast("自定义类型需填写网址");
             return false;
           }
+          if (v.source === "custom" && v.uid && !v.token && !s.acct && !v.acctOff) {
+            toast("请粘贴系统访问令牌，或清空用户 ID", "warning");
+            softFocus(w.querySelector("[data-f=token]"));
+            return false;
+          }
+          if (v.bal && !balParseAmount(v.bal)) {
+            toast("余额格式不对，如 50、$50.5、¥300");
+            return false;
+          }
           return true;
         },
         value: read
@@ -1022,7 +1279,10 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     if (!r || r === "del") {
       for (const k of madeKeys) await dropKey(k.source, k.id);
       if (isNew) for (const id of madeLocal) setLocalKey(id, null);
-      if (r === "del") return act("del", site);
+      if (r === "del") {
+        dropSite(site);
+        render();
+      }
       return;
     }
     const final = liveKeys();
@@ -1035,6 +1295,24 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const keep = new Set(final.map((k) => k.secretId).filter(Boolean));
     for (const k of madeKeys) if (!keep.has(k.id)) await dropKey(k.source, k.id);
     Object.assign(s, { name: r.name, source: r.source, url: r.source === "custom" ? r.url : "", note: r.note });
+    // 2.11.15 账户余额查询：令牌存进酒馆密钥库（标签用保存后的站点名）；只改了用户 ID 时只改编号
+    let acctNew = false;
+    try {
+      if (r.acctOff && s.acct) await balSetAcct(s, "", "");
+      else if (r.source === "custom" && r.token) {
+        if (await balSetAcct(s, r.uid, r.token)) acctNew = true;
+        else toast("浏览器不允许保存令牌（可能是无痕模式），账户余额查询未开启", "error");
+      } else if (s.acct && r.uid !== (s.acct.uid || "")) {
+        s.acct.uid = r.uid;
+        acctNew = true;
+      }
+    } catch (e) {
+      toast("令牌保存失败，账户余额查询未开启：" + e.message, "error");
+    }
+    // 余额框没改（仍是当前余额）时不重设起点
+    const balWas = s.manualBalance ? fmtMoney(s.manualBalance.amount, s.manualBalance.cur) : "";
+    const balNew = r.bal !== balWas;
+    if (balNew) balSetManual(s, r.bal);
     for (const f of ["secretId", "keyMask", "localKey", "localId", "legacyKey", "model", "models", "keys", "keyId"]) delete s[f];
     if (final.length > 1) {
       s.keys = final.map((k) => {
@@ -1059,6 +1337,15 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     else list.push(s);
     saveSettings();
     render();
+    if (balNew && s.manualBalance && settings().activeSiteId === s.id) balanceQuery({ quiet: true });
+    // 填好账户余额查询就查一次这个站点，不必先切换过去
+    if (acctNew && balShown()) {
+      balQuerySite(s).then((q) => {
+        const bad = q?.bad?.[0];
+        if (bad) toast(`已保存；「${s.name}」账户余额没查到：${bad.why}`, "warning");
+        else if (q?.ok) toast(`已保存；「${s.name}」账户余额 ${balSiteText(s)}`, "success");
+      });
+    }
     // 2.6.7 改的是当前连接的站点、又存了新密钥：storeKey 为了不打断当前连接会切回原来的密钥，
     // 当前连接就一直用旧密钥（测试报 401，「获取模型列表」临时换新密钥所以能拉到）。这里换上新密钥并重新连接
     if (settings().activeSiteId === s.id && (madeKeys.some((m) => keep.has(m.id)) || madeLocal.length)) {
@@ -1080,24 +1367,86 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     if (k.localKey || k.legacyKey) return getLocalKey({ id: site.id, localId: k.localId, legacyKey: k.legacyKey }) || "";
     return "";
   }
-  async function exportSites(btn) {
-    const list = sites();
+  // 2.11.4 账户余额查询：用户 ID + 系统访问令牌。令牌只存在本浏览器
+  async function acctSheet(site) {
+    const had = !!site.acct;
+    const body = el(`<div class="pa-form">
+      <p class="pa-hint">在「${esc(site.name || "站点")}」网页的「个人设置」中生成「系统访问令牌」，复制到下面；用户 ID 在同一页。查到的是整个账户的余额，不受密钥额度限制。</p>
+      <label class="pa-field"><span>用户 ID</span><input class="pa-input pa-num" data-f="uid" value="${esc(site.acct?.uid || "")}" placeholder="例如：1024" inputmode="numeric" autocomplete="off"></label>
+      <label class="pa-field"><span>系统访问令牌</span><input class="pa-input" data-f="token" type="password" value="" placeholder="${had ? "已保存；留空则不改" : "粘贴令牌"}" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore autocapitalize="off" spellcheck="false"></label>
+      <p class="pa-hint">${multiKeySupported() ? "令牌存入酒馆密钥库，换设备、换浏览器也能用。" : "酒馆版本较旧，没有密钥库。令牌只保存在这个浏览器里，换设备、换浏览器需要重新填写。"}</p>
+    </div>`);
+    const v = await sheet({
+      title: "查询账户余额",
+      body,
+      place: "center",
+      guardDirty: true,
+      actions: [
+        { label: "取消", value: null },
+        ...had ? [{ label: "停用", value: "off" }] : [],
+        { label: "保存并查询", kind: "primary", value: (w) => ({ uid: w.querySelector("[data-f=uid]").value, token: w.querySelector("[data-f=token]").value }),
+          validate: (w) => {
+            if (had || w.querySelector("[data-f=token]").value.trim()) return true;
+            toast("请粘贴系统访问令牌", "warning");
+            return false;
+          } }
+      ]
+    });
+    if (!v) return false;
+    try {
+      if (v === "off") { await balSetAcct(site, "", ""); toast("已停用账户余额查询"); return true; }
+      // 令牌框留空：只改用户 ID
+      if (!v.token.trim()) { site.acct.uid = String(v.uid || "").trim(); return true; }
+      if (!await balSetAcct(site, v.uid, v.token)) { toast("浏览器不允许保存令牌（可能是无痕模式）", "error"); return false; }
+      return true;
+    } catch (e) {
+      toast("保存令牌失败：" + e.message, "error");
+      return false;
+    }
+  }
+  const n0 = () => sites().length;
+  // 2.12.19 ⋯：排序与删除（有站点时）；底部并排「导入」「导出」，没有站点时「导入」照样能点。
+  // 选文件的输入框常驻在站点区里，菜单关掉也不打断系统的选文件窗口
+  async function sitesMore(anchor) {
+    const n = n0();
+    const body = el(`<div class="pa-pick pa-sitesmore pa-sitesmore-v2"><div class="pa-sm-pair"><button type="button" class="pa-sm-pill" data-a="importsites" title="从 JSON 文件导入站点和密钥"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>导入</span></button><button type="button" class="pa-sm-pill" data-a="exportsites"${n ? "" : " disabled"} title="存成 JSON 文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0-4 4m4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>${sitesSel.size ? `导出已选 (${sitesSel.size})` : "导出全部"}</span></button></div></div>`);
+    let pick = null;
+    await sheet({ title: "站点", body, place: "pop", anchor, actions: [], onMount: (w) => {
+      body.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-a]");
+        if (!b || b.disabled) return;
+        pick = b.dataset.a;
+        if (pick === "importsites") sitesBox.querySelector("[data-import-sites]")?.click();
+        w._close(null);
+      });
+    } });
+    if (pick === "sitesedit") { sitesEditing = true; return render(); }
+    if (pick === "exportsites") {
+      const subset = sitesSel.size ? sites().filter((x) => sitesSel.has(x.id)) : null;
+      return exportSites(anchor, subset);
+    }
+  }
+  async function exportSites(btn, subset = null) {
+    const list = subset || sites();
     if (!list.length) return toast("还没有站点");
     const how = await pickBox("导出站点", [
       { label: "含密钥", sub: "密钥为明文", value: "keys" },
       { label: "不含密钥", sub: "仅名称、网址、模型、备注", value: "bare" }
     ], { anchor: btn });
     if (!how) return;
-    let missing = 0;
+    let missing = 0, blocked = 0;
     const out = [];
     for (const s of list) {
       const keys = [];
       for (const k of keysOfSite(s)) {
         const item = { name: k.name || "", model: k.model || "", models: k.models || [] };
+        const bal = balRecordsOf(s, k.secretId);
+        if (bal.length) item.balance = bal;
         if (how === "keys" && savedKey(k)) {
-          const v = await keyTextOf(s, k);
-          if (v) item.key = v;
-          else missing++;
+          // 2.11.2 读不到时分清原因：酒馆不允许读回密钥（allowKeysExposure 为 false），还是这把密钥已不存在
+          const got = k.secretId ? await revealSecret(s.source, k.secretId) : { value: await keyTextOf(s, k) };
+          if (got.value) item.key = got.value;
+          else { missing++; if (got.blocked) blocked++; }
         }
         keys.push(item);
       }
@@ -1107,7 +1456,10 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const d = new Date(), two = (n) => String(n).padStart(2, "0");
     const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
     downloadBlob(new Blob([JSON.stringify({ format: SITE_FILE_FORMAT, version: 1, exported: d.toISOString(), sites: out }, null, 2)], { type: "application/json" }), `api-sites-${stamp}.json`);
-    toast(missing ? `已导出 ${out.length} 个站点；${missing} 个密钥读不到，未写入` : `已导出 ${out.length} 个站点${how === "keys" ? "（含密钥）" : ""}`, missing ? "warning" : "success");
+    if (!missing) return toast(`已导出 ${out.length} 个站点${how === "keys" ? "（含密钥）" : ""}`, "success");
+    toast(blocked
+      ? `已导出 ${out.length} 个站点；${missing} 个密钥未写入：酒馆不允许读回已保存的密钥。在酒馆 config.yaml 中将 allowKeysExposure 改为 true，重启酒馆后再导出`
+      : `已导出 ${out.length} 个站点；${missing} 个密钥读不到，未写入`, "warning");
   }
   // 同名、同网址的站点算同一个：更新它，不再新增
   const normUrl = (u) => String(u || "").trim().replace(/\/+$/, "").toLowerCase();
@@ -1211,6 +1563,13 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       }
       if (k.legacyKey) s.legacyKey = k.legacyKey;
     }
+    // 2.11.3 余额记录：文件里带了就用文件的；没带的，从同一浏览器里的同源扩展接过来
+    for (const [i, ik] of f.keys.entries()) {
+      const k = keys[i];
+      if (!k) continue;
+      const recs = ik.balance?.length ? ik.balance : await balFromJichi(f.source, s.url, ik.key);
+      balMerge(s, k.secretId, recs);
+    }
     if (!old) sites().push(s);
   }
   sitesBox.addEventListener("change", (e) => {
@@ -1226,6 +1585,38 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       settings().chatToast = e.target.checked;
       saveSettings();
     }
+    if (o === "balshow") {
+      settings().balanceShow = e.target.checked;
+      saveSettings();
+      // 2.12.19 余额、自动两行平滑展开、收起，流式一行跟着贴近模型框
+      const acc = liveBox.querySelector(".pa-bal-acc");
+      if (e.target.checked) {
+        render();
+        accIn(liveBox.querySelector(".pa-bal-acc"));
+        if (settings().balanceAuto) balanceQuery({ quiet: true });
+      } else {
+        acc?.classList.remove("open");
+        acc?.querySelector(".pa-bal")?.classList.remove("pa-bal");
+        renderSites();
+        accOut(acc).then((done) => {
+          if (!done || settings().balanceShow !== false) return;
+          renderLive();
+          acc?._accAnim?.cancel();
+        });
+      }
+    }
+    if (o === "livestream") {
+      const combo = streamCombo();
+      setLiveStream(e.target.checked);
+      setStreamRule(combo, e.target.checked);
+      if (combo) toast(`已记下：「${combo.preset}」配「${combo.label}」时${e.target.checked ? "流式" : "非流式"}输出`, "success");
+      render();
+    }
+    if (o === "balauto") {
+      settings().balanceAuto = e.target.checked;
+      saveSettings();
+      if (e.target.checked && Date.now() - (balanceSummary().last?.t || 0) > 6e4) balanceQuery();
+    }
     if (o === "reasoningfollow") {
       settings().reasoningFollowPreset = e.target.checked;
       // 打开时先记下当前预设现在的推理格式
@@ -1234,18 +1625,43 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       render();
     }
   };
-  for (const box of new Set([sitesBox, optsBox])) box.addEventListener("change", onChange);
+  for (const box of new Set([liveBox, sitesBox, optsBox])) box.addEventListener("change", onChange);
   const onClick = async (e) => {
     const a = e.target.closest("[data-a]")?.dataset.a;
     if (!a) return;
+    // 2.12.19 偏好卡：左边标题呼吸展开说明，右边开关独立
     if (a === "optfold") {
       if (e.target.closest(".pa-optcheck")) return;
-      const k = e.target.closest("[data-w]").dataset.w;
-      foldSet("opts", k, !foldGet("opts", k));
-      return render();
+      const card = e.target.closest("[data-w]");
+      const k = card.dataset.w;
+      if (foldGet("opts", k)) {
+        foldSet("opts", k, false);
+        card.classList.remove("open");
+        if (await accOut(card.querySelector(".pa-sgbody"))) renderOpts();
+        return;
+      }
+      foldSet("opts", k, true);
+      renderOpts();
+      return accIn(optsBox.querySelector(`[data-w="${k}"] .pa-sgbody`));
+    }
+    // 2.16.0 整理态下点卡片选中/取消选中该站点（用于批量导出）
+    
+    if (sitesEditing && a === "edit" && sitesBox.contains(e.target)) {
+      const s0 = sites().find((x) => x.id === e.target.closest(".pa-site")?.dataset.id);
+      if (s0) {
+        if (sitesSel.has(s0.id)) sitesSel.delete(s0.id);
+        else sitesSel.add(s0.id);
+        render();
+      }
+      return;
     }
     const site = sites().find((x) => x.id === e.target.closest(".pa-site")?.dataset.id);
     return act(a, site, e.target.closest("button"), e.target);
+  };
+  // 2.9.1 换站点后按新连接查一次余额（开着「每轮自动」时），余额一栏不停留在上一个站点的状态
+  const balAfterSwitch = () => {
+    if (!balShown() || !settings().balanceAuto || !liveConnection().online) return;
+    setTimeout(() => balanceQuery({ quiet: true }), 300);
   };
   // 2.5.0 用多密钥站点的某个分组连接：换成这个分组的密钥和它上次用的模型
   async function connectKey(target, keyId, btn = null) {
@@ -1253,7 +1669,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     if (btn) {
       btn.disabled = true;
       if (btn.querySelector("svg")) btn.classList.add("pa-busy");
-      else if (!btn.classList.contains("pa-model-btn")) btn.textContent = "连接中…";
+      else if (!btn.classList.contains("pa-model-btn")) { btn.textContent = "连接中…"; btn.classList.add("pa-connecting"); }
     }
     try {
       const v = keyView(target, k.id);
@@ -1264,6 +1680,8 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       saveSettings();
       const live = liveConnection();
       toast(live.online ? `已连接「${target.name}」· ${keyName(target, k)}` : failMsg(target, k), live.online ? "success" : "warning");
+      pendingSwap = true;
+      balAfterSwitch();
     } catch (err) {
       toast(`「${keyName(target, k)}」切换失败：${err.message}`, "error");
     }
@@ -1288,10 +1706,8 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     if (!model) return toast("还没有选模型", "warning");
     const active = sites().find((x) => x.id === settings().activeSiteId);
     const k = siteMulti(active) && isSame(active, live) ? siteKey(active) : null;
-    if (btn) {
-      btn.disabled = true;
-      btn.classList.add("pa-busy");
-    }
+    liveBusy = "test";
+    renderLive();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 60e3);
     try {
@@ -1309,12 +1725,14 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       try { data = JSON.parse(text); } catch {}
       if (!res.ok || data?.error) throw { status: res.status, message: apiErrorText(data) || text.trim() || res.statusText };
       liveTest = { model, source: live.source, url: live.url || "", secretId: live.secretId || null, ok: true, text: k ? `${keyName(active, k)} · Successful` : "Successful" };
+      flash("test");
     } catch (err) {
       const raw = String(controller.signal.aborted ? "没有回复" : err?.message || "");
       const why = explainApiError(errStatus(err?.status, raw), raw);
       liveTest = { model, source: live.source, url: live.url || "", secretId: live.secretId || null, ok: false, text: k ? `${keyName(active, k)} · ${why}` : why, raw };
     } finally {
       clearTimeout(timer);
+      liveBusy = "";
     }
     return render();
   }
@@ -1327,15 +1745,11 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       if (btn.querySelector("svg")) btn.classList.add("pa-busy");
       else btn.textContent = t;
     };
-    if (a === "livemore") {
-      foldSet("live", "detail", !liveOpen());
-      return render();
-    }
     if (a === "reasoningclear") {
-      if (!await confirmBox("清除推理格式记录", "清除所有预设记住的推理格式？当前酒馆设置不变。", "清除")) return;
       settings().reasoningByPreset = {};
       if (reasoningFollowOn()) rememberReasoning();
       saveSettings();
+      toast("已清除所有推理格式记录", "success");
       return render();
     }
     if (a === "reasoningedit" || a === "reasoningadd") {
@@ -1360,14 +1774,26 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     }
     if (a === "reasoningdel") {
       const name = from?.closest(".pa-rrow")?.dataset.name;
-      if (!name || !await confirmBox("删除推理格式记录", `删除「${name}」记住的推理格式？切到它时将保持当时的设置。`, "删除", true)) return;
+      if (!name) return;
       delete reasoningStore()[name];
       saveSettings();
+      toast(`已删除「${name}」的推理格式记录`, "success");
       return render();
     }
+    // 2.12.19 分组子行原地呼吸展开、收起
     if (a === "sitefold") {
-      foldSet("sites", site.id, !foldGet("sites", site.id));
-      return render();
+      const card = from?.closest(".pa-site-multi");
+      if (foldGet("sites", site.id)) {
+        foldSet("sites", site.id, false);
+        card?.classList.remove("open");
+        const lines = card?.querySelector(".pa-klines");
+        if (lines) lines.classList.remove("open");
+        if (await accOut(lines)) render();
+        return;
+      }
+      foldSet("sites", site.id, true);
+      render();
+      return accIn(sitesBox.querySelector(`.pa-site-multi[data-id="${CSS.escape(site.id)}"] .pa-klines`));
     }
     // 2.5.0 多密钥站点正在用：选模型时一并选分组，换了分组就换密钥重新连接
     if (a === "livemodel") {
@@ -1383,6 +1809,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
           setLiveModel(r.model);
           saveSettings();
           toast(`模型已切换为 ${r.model}`, "success");
+          pendingSwap = true;
           return render();
         }
         return connectKey(active, k.id, btn);
@@ -1395,7 +1822,8 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       const m = await pickModel(list, a === "livemodel" ? live.model : target?.model, { site: target || null });
       if (!m) return;
       if (target) siteKey(target).model = m;
-      if (a === "livemodel" || target?.id === settings().activeSiteId) setLiveModel(m);
+      // 2.12.30 只换模型：模型框里的新名字会滚进来，整张卡不再一起模糊闪一下
+      if (a === "livemodel" || target?.id === settings().activeSiteId) { setLiveModel(m); pendingSwap = "model"; }
       saveSettings();
       toast(`模型已切换为 ${m}`, "success");
       return render();
@@ -1405,10 +1833,13 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       const active = sites().find((x) => x.id === settings().activeSiteId);
       const same = isSame(active, live);
       if (live.source === "custom" && !live.url) return toast("当前连接没有网址", "warning");
-      if (btn) { btn.disabled = true; btn.classList.add("pa-spin"); }
+      liveBusy = "fetch";
+      renderLive();
       // 多密钥站点：每个分组各拉一次
       if (same && siteMulti(active)) {
         const { bad } = await fetchAllKeys(active);
+        liveBusy = "";
+        if (bad.length < active.keys.length) flash("fetch");
         saveSettings();
         const n = new Set(active.keys.flatMap((k) => k.models || [])).size;
         if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}密钥请求失败（额度用完或已失效）`, "warning");
@@ -1423,20 +1854,73 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
           saveSettings();
         }
         toast(models.length ? `已拉取 ${models.length} 个模型，点模型框的 ▾ 选择` : "站点未返回模型，可点模型框手动填写", models.length ? "success" : "warning");
+        flash("fetch");
       } catch (err) {
         toast("拉取失败：" + err.message, "error");
       }
+      liveBusy = "";
       return render();
     }
-    if (a === "keepmodel") {
-      const t = sites().find((x) => x.id === settings().activeSiteId);
-      const m = liveConnection().model;
-      if (t && m) {
-        siteKey(t).model = m;
-        saveSettings();
-        toast(`站点「${t.name}」的模型已改为 ${m}`, "success");
-      }
+    if (a === "sitesmore") return sitesMore(btn);
+    if (a === "importsites") return sitesBox.querySelector("[data-import-sites]")?.click();
+    if (a === "sitesedit") {
+      sitesEditing = true;
+      sitesSel.clear();
       return render();
+    }
+    if (a === "sitetoggle" && site) {
+      if (sitesSel.has(site.id)) sitesSel.delete(site.id);
+      else sitesSel.add(site.id);
+      return render();
+    }
+    if (a === "delsiteshint") {
+      toast(sitesSel.size ? "长按垃圾桶图标批量删除已选站点" : "请先勾选要删除的站点");
+      return;
+    }
+    if (a === "exportsitesnow") {
+      const subset = sitesSel.size ? sites().filter((x) => sitesSel.has(x.id)) : null;
+      return exportSites(btn, subset);
+    }
+    if (a === "sitesall") {
+      const all = sites();
+      if (all.length && all.every((x) => sitesSel.has(x.id))) sitesSel.clear();
+      else all.forEach((x) => sitesSel.add(x.id));
+      return render();
+    }
+    if (a === "exportselected") {
+      const picked = sites().filter((x) => sitesSel.has(x.id));
+      if (!picked.length) return toast("请先勾选要导出的站点");
+      return exportSites(btn, picked);
+    }
+    // 退出整理态：先收回把手（190ms），再换回切换、使用中
+    if (a === "sitesdone") {
+      sitesBox.classList.remove("is-curating");
+      await new Promise((r) => setTimeout(r, reducedMotion() ? 0 : 190));
+      sitesEditing = false;
+      sitesSel.clear();
+      return render();
+    }
+    if (a === "balset") {
+      const site0 = balSiteOf();
+      if (!site0) return;
+      const mb = site0.manualBalance;
+      const v = await promptBox(mb ? "改余额" : "填余额", mb ? fmtMoney(mb.amount, mb.cur) : "", "如 50、$50.5、¥300；清空则不再手填");
+      if (v == null) return;
+      if (!balSetManual(site0, v)) return toast("余额格式不对，如 50、$50.5、¥300", "warning");
+      // 记下此刻的用量作为起点，之后的用量从余额里扣
+      if (site0.manualBalance) balanceQuery({ quiet: true });
+      return render();
+    }
+    if (a === "streamforget") {
+      setStreamRule(streamCombo(), null);
+      toast("已不再记录，流式开关跟随预设");
+      return render();
+    }
+    if (a === "balacct") {
+      const site0 = balSiteOf();
+      if (!site0) return;
+      if (await acctSheet(site0)) { saveSettings(); render(); balanceQuery(); }
+      return;
     }
     if (a === "new") return editSite(null);
     if (a === "exportsites") return exportSites(btn);
@@ -1459,15 +1943,31 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       return render();
     }
     if (a === "del") {
-      const users = settings().schemes.filter((sc) => schemeConn(sc)?.siteId === site.id);
-      if (!await confirmBox("删除站点", `删除「${site.name}」？酒馆密钥库中的密钥不会删除。${users.length ? `${users.length} 个方案使用此站点，将保留其网址、模型和密钥记录。` : ""}`, "删除", true)) return;
-      users.forEach((sc) => { sc.conn = { ...schemeConn(sc), siteId: null }; delete sc.siteId; });
-      settings().sites = sites().filter((x) => x.id !== site.id);
-      if (settings().activeSiteId === site.id) settings().activeSiteId = null;
-      saveSettings();
-      return render();
+      toast("长按垃圾桶删除站点");
+      return;
     }
     if (a === "testmodel") return testModel(btn);
+    if (a === "balq") return balanceQuery();
+    if (a === "balall") {
+      clearTimeout(wallet.timer);
+      wallet.total = balTargets().length;
+      wallet.st = "busy";
+      const r = await balQueryAll();
+      if (!r) return;
+      // 查完：钱包叠化成 ✓，停一会儿再收回成圆钮
+      wallet.st = "ok";
+      renderSites();
+      wallet.timer = setTimeout(() => {
+        const b = sitesBox.querySelector("[data-a=balall]");
+        b?.classList.remove("is-open");
+        setIco(b, "idle");
+        wallet.st = "closing";
+        wallet.timer = setTimeout(() => { wallet.st = "idle"; renderSites(); }, 240);
+      }, 950);
+      if (!r.bad.length) return toast(`已查询 ${r.sites} 个站点的余额`, "success");
+      const why = r.bad.slice(0, 3).map((x) => `「${x.name}」${x.why}`).join("；") + (r.bad.length > 3 ? `；另有 ${r.bad.length - 3} 个` : "");
+      return toast(`${r.ok ? `查到 ${r.ok} 个，` : ""}${r.bad.length} 个查询失败：${why}`, r.ok ? "warning" : "error");
+    }
     if (a === "testraw") return liveTest?.raw && toast(`原文：${liveTest.raw.length > 300 ? liveTest.raw.slice(0, 300) + "…" : liveTest.raw}`, "info");
     if (a === "use" || a === "reconnect") {
       const target = a === "use" ? site : sites().find((x) => x.id === settings().activeSiteId);
@@ -1484,6 +1984,8 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
         }
         const live = liveConnection();
         toast(live.online ? `已连接${target ? `「${target.name}」` : ""}` : "已切换，未连接成功，请检查网址和密钥", live.online ? "success" : "warning");
+        pendingSwap = true;
+        balAfterSwitch();
       } catch (err) {
         toast("切换失败：" + err.message, "error");
       }
@@ -1505,6 +2007,21 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".pa-sghead, .pa-site-mhead")) { e.preventDefault(); e.target.click(); }
   };
   bindWhy(sitesBox);
+  dragSort(sitesBox, { grip: ".pa-site-grip", row: ".pa-site", onDrop: (from, to, how) => {
+    moveItem(settings().sites, from, to);
+    saveSettings();
+    render();
+    if (how.keyboard) sitesBox.querySelectorAll(".pa-site-grip")[to]?.focus();
+  } });
+  // 余额查询前后只换余额这一块
+  onBalance((kind) => {
+    // 2.11.12 查全部站点：每查完一个站点原地更新站点列表（2.12.19 起不整块重画）
+    if (kind === "all") return sitesBox.isConnected && render();
+    // 查完（手填余额可能已扣减）站点列表的余额跟着变；查询中只换余额这一块
+    if (!liveBox.isConnected || !liveBox.querySelector(".pa-bal")) return;
+    if (!BAL.busy) return render();
+    renderLive();
+  });
   for (const box of new Set([liveBox, sitesBox, optsBox])) box.addEventListener("click", onClick);
   for (const box of new Set([sitesBox, optsBox])) box.addEventListener("keydown", onKey);
   return { render };

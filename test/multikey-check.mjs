@@ -35,7 +35,7 @@ try {
     window.toastr = Object.fromEntries(["success", "info", "warning", "error"].map((k) => [k, (m) => window.__toasts.push(`${k}:${m}`)]));
     (await import("/test/site/scripts/secrets.js")).secret_state.api_key_custom.push({ id: "old", value: "old", active: true });
     window.SillyTavern.getContext().extensionSettings.presetAtelier = { sites: [], activeSiteId: null };
-    window.__presetAtelier.open("more", "schemes");
+    window.__presetAtelier.open("conn");
   });
   await page.waitForTimeout(400);
 
@@ -95,13 +95,15 @@ try {
   // 3) 站点列表：小三角点开，每个分组一行，各有「切换」
   const card = page.locator(".pa-plan-sites .pa-site-multi");
   assert.equal(await card.locator(".pa-kline").count(), 0, "默认折起");
-  assert.equal((await card.locator(".pa-fold-pill").textContent()).trim(), "2 组 ▸");
+  // 2.12.20 箭头是细线 SVG，展开时 aria-expanded 变 true
+  assert.equal((await card.locator(".pa-fold-pill").textContent()).trim(), "2 组");
+  assert.equal(await card.locator(".pa-fold-pill").getAttribute("aria-expanded"), "false");
   // 点名字打开编辑窗口（和单密钥站点一样），点「2 组」展开
   await card.locator(".pa-site-mhead b").click();
   await page.locator(".pa-sheet").waitFor();
   await page.click(".pa-sheet-actions >> text=取消"); await page.waitForTimeout(300);
   await card.locator(".pa-fold-pill").click();
-  assert.equal((await card.locator(".pa-fold-pill").textContent()).trim(), "2 组 ▾");
+  assert.equal(await card.locator(".pa-fold-pill").getAttribute("aria-expanded"), "true");
   assert.equal(await card.locator(".pa-kline").count(), 2);
   await card.locator(".pa-kline", { hasText: "按次" }).locator("[data-a=use]").click();
   await page.waitForFunction(() => window.__toasts.some((t) => /已连接/.test(t)), null, { timeout: 20000 });
@@ -140,6 +142,7 @@ try {
   ok("测试消息失败时点名分组");
 
   // 5) 方案记下分组
+  await page.evaluate(() => window.__presetAtelier.open("schemes")); await page.waitForTimeout(300);
   await page.click("[data-s=new]"); await page.waitForTimeout(300);
   await page.fill(".pa-sheet [data-f=name]", "按量方案");
   await page.selectOption(".pa-sheet [data-f=api]", "__live");
@@ -149,13 +152,16 @@ try {
   assert.equal(sc.conn.keyId, site.keys[1].id, "方案记下用的分组");
   ok("方案记下站点、分组和模型");
   // 换回按次，再套用方案：连回方案记的按量分组
+  await page.click('.pa-tabs [data-nav="conn"]'); await page.waitForTimeout(300);
   await page.locator(".pa-plan-sites .pa-site-multi .pa-kline", { hasText: "按次" }).locator("[data-a=use]").click();
   await page.waitForTimeout(2500);
   assert.equal(await vault(), "old,aaa*,bbb");
+  await page.click('.pa-tabs [data-nav="more"]'); await page.click('.pa-subnav [data-m="schemes"]'); await page.waitForTimeout(300);
   await page.locator(".pa-srow", { hasText: "按量方案" }).locator("[data-a=apply]").click(); await page.waitForTimeout(2500);
   assert.equal(await vault(), "old,aaa,bbb*", "套用方案连回它记的分组");
   ok("套用方案连回它记的分组");
   // 拖动 ⋮⋮ 调顺序
+  await page.click('.pa-tabs [data-nav="conn"]'); await page.waitForTimeout(300);
   await page.locator(".pa-plan-sites .pa-site-multi .pa-site-mhead b").click(); await page.waitForTimeout(200);
   // 看已保存的密钥：保存时本浏览器留了一份，直接用它；没有这份时问酒馆，不让看就在这一行下面说明
   const copyOf = (id) => page.evaluate((sid) => Object.entries(localStorage).find(([k]) => k.startsWith("presetAtelier:keycopy:") && k.endsWith(":" + sid))?.[1] || null, id);
@@ -175,7 +181,7 @@ try {
   await row1().locator("[data-f=keyeye]").click(); await page.waitForTimeout(100);
   // 没有留底（更新前存的）：关掉重开编辑窗口，酒馆拒绝时说明，允许时显示并留底
   await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("presetAtelier:keycopy:")) localStorage.removeItem(k); });
-  await page.locator(".pa-sheet .pa-sheet-x").last().click(); await page.waitForTimeout(300);
+  await page.locator(".pa-sheet .pa-sheet-x").last().click(); await page.waitForTimeout(200); await page.waitForTimeout(300);
   await page.locator(".pa-plan-sites .pa-site-multi .pa-site-mhead b").click(); await page.waitForTimeout(200);
   await row1().locator("[data-f=keyeye]").click(); await page.waitForTimeout(200);
   assert.match(await page.locator(".pa-sheet .pa-key-note").textContent(), /重新粘贴一次[\s\S]*allowKeysExposure/);
@@ -219,12 +225,12 @@ try {
   assert.equal(await pro.locator(".pa-kmore").textContent(), "+3");
   await pro.locator(".pa-kmore").click();
   assert.deepEqual(await page.locator(".pa-krow", { hasText: "gemini-2.5-pro" }).locator(".pa-kchip").allTextContents(), ["按次", "按量", "特价", "密钥 4"], "没填名称的叫「密钥 N」");
-  await page.locator(".pa-sheet-x").last().click();
+  await page.keyboard.press("Escape"); await page.waitForTimeout(450); // 2.12.30 起从模型框打开的是下拉，没有 ✕；2.15.0 收回模型框的动画 360ms
   // 多密钥站点：按模型、按分类、按分组
   await page.click("[data-a=livemodel]");
   await page.locator(".pa-kpick").waitFor();
   assert.deepEqual(await page.locator(".pa-kview button").allTextContents(), ["按模型", "按分类", "按分组"]);
-  await page.locator(".pa-sheet-x").last().click();
+  await page.keyboard.press("Escape"); await page.waitForTimeout(450); // 2.12.30 起从模型框打开的是下拉，没有 ✕；2.15.0 收回模型框的动画 360ms
   ok("标签超过 2 个收成「+N」，点开全部");
 
   // 7) 编辑删到只剩一个密钥：写回站点上，和单密钥站点一样

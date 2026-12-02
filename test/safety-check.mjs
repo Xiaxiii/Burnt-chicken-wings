@@ -76,7 +76,7 @@ const firstToggle = ".pa-list .pa-loose .pa-row .pa-switch, .pa-list .pa-group .
 // ---- 3) 备份失败：不写入，由用户选择
 {
   const ctx = await browser.newContext({ viewport: { width: 1024, height: 900 }, acceptDownloads: true });
-  const breakIdb = () => { const real = indexedDB.open.bind(indexedDB); indexedDB.open = (name, v) => { if (name === "preset-atelier") throw new Error("存储已满"); return real(name, v); }; };
+  const breakIdb = () => { const real = indexedDB.open.bind(indexedDB); indexedDB.open = (name, v) => { if (name === "presetAtelier") throw new Error("存储已满"); return real(name, v); }; };
   const { page } = await boot(ctx, breakIdb);
   await page.evaluate(() => window.__presetAtelier.open("organize"));
   await page.waitForTimeout(400);
@@ -97,7 +97,7 @@ const firstToggle = ".pa-list .pa-loose .pa-row .pa-switch, .pa-list .pa-group .
 // ---- 3b) 2.4.2 关闭自动备份：不碰备份库，直接保存
 {
   const ctx = await browser.newContext({ viewport: { width: 1024, height: 900 } });
-  const breakIdb = () => { const real = indexedDB.open.bind(indexedDB); indexedDB.open = (name, v) => { if (name === "preset-atelier") throw new Error("存储已满"); return real(name, v); }; };
+  const breakIdb = () => { const real = indexedDB.open.bind(indexedDB); indexedDB.open = (name, v) => { if (name === "presetAtelier") throw new Error("存储已满"); return real(name, v); }; };
   const { page, errs } = await boot(ctx, breakIdb);
   await page.evaluate(() => { const c = window.SillyTavern.getContext(); c.extensionSettings.presetAtelier = { ...(c.extensionSettings.presetAtelier || {}), autoBackup: false }; window.__presetAtelier.open("organize"); });
   await page.waitForTimeout(400);
@@ -122,9 +122,9 @@ const firstToggle = ".pa-list .pa-loose .pa-row .pa-switch, .pa-list .pa-group .
   const id = await row.getAttribute("data-id");
   const content0 = await page.evaluate((id) => window.__mock.live.prompts.find((p) => p.identifier === id)?.content, id);
   await row.locator("[data-act=peek]").click(); await page.waitForTimeout(200);
-  await page.fill(".pa-sheet [data-f=content]", "随便改改");
+  await page.fill(".pa-editpane [data-f=content]", "随便改改");
   await page.waitForTimeout(600);
-  await page.click(".pa-sheet-actions >> text=取消"); await page.waitForTimeout(600);
+  await page.click('.pa-editpane [data-ep="close"]'); await page.waitForTimeout(600);
   const content1 = await page.evaluate((id) => window.__mock.live.prompts.find((p) => p.identifier === id)?.content, id);
   assert.equal(content1, content0, "取消后正文不变");
   ok("编辑条目点取消不改动");
@@ -146,12 +146,14 @@ const firstToggle = ".pa-list .pa-loose .pa-row .pa-switch, .pa-list .pa-group .
     const g = page.locator(".pa-list .pa-group:not(.pa-gempty-box)").first();
     const selection = () => g.locator('.pa-row [data-act=toggle]').evaluateAll(xs => xs.map(x => x.checked));
     const before = await selection();
-    await g.locator(".pa-switch-s").click(); await page.waitForTimeout(400);
-    assert.equal(await g.locator('[data-act=gtoggle]').isChecked(), false);
-    assert.deepEqual(await selection(), before, "关闭分组后内部选择不变");
-    await g.locator(".pa-switch-s").click(); await page.waitForTimeout(400);
-    assert.equal(await g.locator('[data-act=gtoggle]').isChecked(), true);
-    assert.deepEqual(await selection(), before, "开启分组后内部选择不变");
+    const tri = g.locator(".pa-tri[data-act=gtoggle]");
+    // 2.12.20 点按循环：自定义 → 全开 → 全关 → 自定义；全关不动成员，回到自定义还原
+    for (let i = 0; i < 2 && await tri.getAttribute("data-state") !== "off"; i++) { await tri.click(); await page.waitForTimeout(300); }
+    assert.equal(await tri.getAttribute("data-state"), "off");
+    const offSel = await selection();
+    await tri.click(); await page.waitForTimeout(400);
+    assert.notEqual(await tri.getAttribute("data-state"), "off");
+    assert.deepEqual(await selection(), (await tri.getAttribute("data-state")) === "mid" ? before : offSel, "开启分组后内部选择不变");
     ok("分组开关保留内部条目选择");
   }
   // 没有弹窗时 Esc 关闭面板
@@ -169,7 +171,7 @@ const firstToggle = ".pa-list .pa-loose .pa-row .pa-switch, .pa-list .pa-group .
   await page.route("**/api/backends/chat-completions/status", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: [{ id: "m1" }, { id: "m2" }] }) }));
   const state = () => page.evaluate(async () => (await import("/test/site/scripts/secrets.js")).secret_state.api_key_custom.map((s) => `${s.id}${s.active ? "*" : ""}`).join(","));
   await page.evaluate(async () => { (await import("/test/site/scripts/secrets.js")).secret_state.api_key_custom.push({ id: "old", value: "old", active: true }); });
-  await page.evaluate(() => window.__presetAtelier.open("more", "schemes"));
+  await page.evaluate(() => window.__presetAtelier.open("conn"));
   await page.waitForTimeout(500);
   // 保存一个带新密钥的站点
   await page.click("[data-a=new]"); await page.waitForTimeout(200);

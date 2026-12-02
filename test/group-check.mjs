@@ -7,6 +7,7 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 }, devi
 const errs = []; page.on("pageerror", (e) => errs.push(e.message));
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
 await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
+await page.evaluate(() => { window.SillyTavern.getContext().extensionSettings.presetAtelier.sutureLayout = "split"; }); // 2.12.16 窄屏缝合默认切换；这里测缝合流程，固定为分栏
 const T = process.argv[2] || "【众生相】Claude-Lite-v1.8";
 // 假柏宝箱：使用实际核对过的全局缓存字段；缓存不失效时会把旧分组写回。
 await page.evaluate((T) => {
@@ -42,13 +43,16 @@ console.log("before", JSON.stringify(await groups()));
 await page.locator(".pa-list .pa-ghead .pa-gname").first().click(); await page.waitForTimeout(200);
 await page.locator(".pa-list .pa-group").first().locator(".pa-row").nth(0).click();
 await page.locator(".pa-list .pa-group").first().locator(".pa-row").nth(1).click();
-await page.click('[data-sel="newgroup"]'); await page.waitForTimeout(300);
-await page.fill(".pa-sheet input.pa-input", "新组测试"); await page.click(".pa-sheet .pa-btn-primary"); await page.waitForTimeout(2500);
+await page.click('[data-sel="more"]'); await page.waitForTimeout(200);
+await page.click(".pa-pick-item >> text=移入分组"); await page.waitForTimeout(250);
+await page.click(".pa-pick-item >> text=新建分组"); await page.waitForTimeout(300);
+// 2.14.0 新分组名称在底部胶囊里填
+await page.fill(".pa-inline-createpill .pa-create-in", "新组测试"); await page.click('.pa-inline-createpill [data-cp="ok"]'); await page.waitForTimeout(2500);
 check((await groups()).includes("新组测试"), "建成分组后保存仍在");
 // 缝合页：新建空白分组
-await page.click('[data-tab="suture"]'); await page.waitForTimeout(300);
+await page.evaluate(() => window.__presetAtelier.open("suture")); await page.waitForTimeout(300);
 await page.click('[data-st="newgroup"]'); await page.waitForTimeout(300);
-await page.fill(".pa-sheet input.pa-input", "空白组"); await page.click(".pa-sheet .pa-btn-primary"); await page.waitForTimeout(300);
+await page.fill(".pa-ngbar .pa-ng-in", "空白组"); await page.waitForTimeout(100); // 2.14.0 在底部胶囊里填名称，再点列表选位置
 await page.locator(".pa-dst-list .pa-ghead .pa-gname").first().click(); await page.waitForTimeout(2500);
 check((await groups()).includes("空白组"), "新建空白分组后保存仍在");
 check(await page.evaluate(() => window.__autoImportCalls === 0), "普通保存不触发导入自动迁移");

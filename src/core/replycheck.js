@@ -41,7 +41,19 @@ function normalizeReplyRules(input) {
     if (thinkingKeys.has(tag.toLowerCase())) throw replyRuleError(`必需标签「${tag}」不可是思考标签`, "required");
     if (!requiredTags.some((x) => x.toLowerCase() === tag.toLowerCase())) requiredTags.push(tag);
   }
-  return { bodyTag, thinkingTags, requiredTags };
+  const out = { bodyTag, thinkingTags, requiredTags };
+  // 2.9.0 可选项：正文标签外允许有文字；提醒时照范本的标签顺序写（remindBySample 关掉时不带）
+  if (input.allowOutside) out.allowOutside = true;
+  if (Array.isArray(input.skeleton) && input.skeleton.length && input.remindBySample !== false) {
+    const skeleton = [];
+    for (const value of input.skeleton) {
+      let tag;
+      try { tag = replyRuleTag(value, "范本标签", "required"); } catch { continue; }
+      if (!thinkingKeys.has(tag.toLowerCase()) && !skeleton.some((x) => x.toLowerCase() === tag.toLowerCase())) skeleton.push(tag);
+    }
+    if (skeleton.length) out.skeleton = skeleton;
+  }
+  return out;
 }
 
 // 2.5.7 按行切开、每行保留结尾的换行。不用后行断言 /(?<=\n)/：iOS 16.4 以前的 Safari 不认，整个扩展会加载失败
@@ -150,7 +162,24 @@ function replyReasoningHasBody(reasoning, bodyTag) {
   return new RegExp(`<\\s*${name}(?:\\s+[^<>]*?)?\\s*>`, "iu").test(text);
 }
 
-// 2.5.6 必需标签整个没出现、回复里却多了预设没用到的块：可能是模型把标签名写错了（如把 <lxs_status> 写成 <状态栏>）。
+// 2.11.9 酒馆自动解析思考只认开头就是前缀的回复（流式时看是否以前缀开头，收到后按「开头空白 + 前缀…后缀」匹配）。
+// 模型在 <前缀> 前先写了几个字（如思维链的开场白），整段思考就留在了正文里。
+// extra.parseTag：酒馆开着自动解析、前后缀是一对标签时的标签名。思考区已有内容（已解析或模型自带思考）时酒馆不再解析，这里也不算。
+// 前面只认没被标签包住的文字；思考块后面没有回复的（在末尾）不算
+function replyUnparsed(source, masked, rules, extra) {
+  const tag = typeof extra?.parseTag === "string" ? extra.parseTag : "";
+  if (!tag || String(extra.reasoning || "").trim() || tag.toLowerCase() === rules.bodyTag.toLowerCase()) return null;
+  const tokens = replyTagTokens(masked, new Set([tag.toLowerCase()])).filter((t) => !t.selfClosing);
+  const open = tokens[0] && !tokens[0].closing ? tokens[0] : null;
+  const close = open && tokens.find((t) => t.closing);
+  if (!close) return null;
+  const lead = source.slice(0, open.start);
+  if (!lead.trim() || replyTagTokens(masked.slice(0, open.start)).length) return null;
+  if (!masked.slice(close.end).replace(/<[^<>]*>/g, "").trim()) return null;
+  return { tag, open, close, count: lead.replace(/\s/gu, "").length, excerpt: lead.replace(/\s+/g, " ").trim().slice(0, 80) };
+}
+
+// 2.5.6 必需标签整个没出现、回复里却多了预设没用到的块：可能是模型把标签名写错了（如把 <card_status> 写成 <状态栏>）。
 // knownTags 是预设开着的条目和正则里出现过的标签名（小写）；没有就不判断。也可以是函数（用到时才去扫预设），只在确实缺了必需标签时才调用。
 // 2.5.7 看结构：knownTags.children 记着预设里这个必需标签内部的子标签，陌生块里也有其中的子标签才算确定（sure）。
 // 确定时提醒点名、自动修正改名；只有一个陌生块但结构看不出来时配成一对但不确定，只做一般提醒，手动修正可看预览后改
@@ -175,6 +204,32 @@ function replyMisnamed(source, rules, knownTags, masked = replyCheckMask(source)
   return { missing, suspects: strangers, pairs, knownTags };
 }
 
+// 2.8.3 必需标签外面多套了一层预设没用到的标签（如 <状态栏><card_status>…</card_status></状态栏>）：
+// 外层块里除了必需标签没有别的文字时才算。外层标签在预设、角色卡、世界书或正则里出现过的不算（可能是预设要求的容器）；读不到这些时不判断
+function replyWrapped(source, rules, knownTags, masked = replyCheckMask(source)) {
+  if (!knownTags || !rules.requiredTags.length) return [];
+  const required = new Set(rules.requiredTags.map((tag) => tag.toLowerCase()));
+  const skip = new Set([rules.bodyTag, ...rules.thinkingTags].map((tag) => tag.toLowerCase()));
+  const found = [];
+  for (const b of replyTopBlocks(source)) {
+    if (b.key === REPLY_FENCE_KEY || required.has(b.key) || skip.has(b.key)) continue;
+    const openEnd = masked.indexOf(">", b.start) + 1, closeStart = masked.lastIndexOf("<", b.end - 1);
+    if (openEnd <= 0 || closeStart < openEnd) continue;
+    const inner = masked.slice(openEnd, closeStart);
+    const lead = inner.search(/\S/);
+    if (lead < 0) continue;
+    const head = /^<\s*([A-Za-z_\u3400-\u9fff][A-Za-z0-9_\u3400-\u9fff-]*)/u.exec(inner.slice(lead));
+    const tag = head && rules.requiredTags.find((t) => t.toLowerCase() === head[1].toLowerCase());
+    if (!tag) continue;
+    const pair = replyPairRanges(inner).find((r) => r.start === lead && r.key === tag.toLowerCase());
+    if (!pair || inner.slice(pair.end).trim()) continue;
+    if (typeof knownTags === "function") knownTags = knownTags();
+    if (!(knownTags instanceof Set)) return [];
+    if (knownTags.has(b.key)) continue;
+    found.push({ tag, block: b, openEnd, closeStart });
+  }
+  return found;
+}
 function checkReplyFormat(text, inputRules, extra = {}) {
   const rules = normalizeReplyRules(inputRules);
   const source = String(text == null ? "" : text);
@@ -235,7 +290,11 @@ function checkReplyFormat(text, inputRules, extra = {}) {
     add("order", `「${open.tag}」开始标签没有闭合`, open.tag);
     if (open.key === bodyKey || thinking.has(open.key)) scopeRanges.push({ start: open.start, end: source.length, key: open.key });
   }
+  const unparsed = replyUnparsed(source, masked, rules, extra);
+  if (unparsed) add("unparsed", `<${unparsed.tag}> 前面多了 ${unparsed.count} 个字，酒馆只解析开头就是 <${unparsed.tag}> 的回复，这段思考留在了正文里`, unparsed.tag, unparsed.excerpt);
   const misnamed = replyMisnamed(source, rules, extra.knownTags, masked);
+  const wrapped = replyWrapped(source, rules, extra.knownTags, masked);
+  for (const w of wrapped) add("wrapped", `<${w.tag}> 外面多套了一层 <${w.block.name}>，预设、角色卡和世界书都没有用到 <${w.block.name}>`, w.tag);
   for (const [key, tag] of required) {
     const stat = stats.get(key);
     const pair = misnamed?.pairs.find((p) => p.tag === tag);
@@ -258,12 +317,12 @@ function checkReplyFormat(text, inputRules, extra = {}) {
     const stuck = replyStrandedBlocks(source, reasoning, rules, layoutOf());
     if (stuck.length) add("stranded", `思考区末尾留着 ${replyBlockLabel(stuck)}，本该在正文外（照前几条回复或必需标签判断），可能是和正文一起被吞进了思考区`);
   }
-  if (body.opens) {
+  if (body.opens && !rules.allowOutside) {
     const covered = [...scopeRanges];
     for (const [key] of required) for (const range of stats.get(key).ranges) covered.push(range);
     const firstBody = Math.min(...body.ranges.map((range) => range.start), ...scopeRanges.filter((range) => range.key === bodyKey).map((range) => range.start));
     for (const part of replyLooseText(replyCheckMask(source, true), masked, covered)) {
-      if (part.letters < 20) continue;
+      if (part.letters < 20 || unparsed && part.end <= unparsed.open.start) continue;
       if (part.end <= firstBody) add("outside", `正文标签前有约 ${part.letters} 字没有被任何标签包住，可能是外泄的思考或分析（爆思维链）`, rules.bodyTag, part.excerpt);
       else add("outside", `正文结束后还有约 ${part.letters} 字没有被标签包住，可能是外泄的分析、总结或掉出正文的段落`, rules.bodyTag, part.excerpt);
     }
@@ -278,12 +337,13 @@ function checkReplyFormat(text, inputRules, extra = {}) {
   let offset = 0;
   for (const line of replyLines(masked)) {
     const first = offset + line.search(/\S|$/);
-    if (heading.test(line.trimEnd()) && !scopeRanges.some((range) => first >= range.start && first < range.end)) {
+    const inUnparsed = unparsed && first >= unparsed.open.start && first < unparsed.close.end;
+    if (heading.test(line.trimEnd()) && !inUnparsed && !scopeRanges.some((range) => first >= range.start && first < range.end)) {
       add("suspected", "正文标签外出现疑似思考或推理步骤标题，请人工确认是否泄露了内部分析");
     }
     offset += line.length;
   }
-  return { issues, rules, layout: issues.length ? layoutOf() : null, misnamed: issues.length ? misnamed : null };
+  return { issues, rules, layout: issues.length ? layoutOf() : null, misnamed: issues.length ? misnamed : null, wrapped: issues.length ? wrapped : [] };
 }
 
 function buildReplyReminder(report, inputRules) {
@@ -298,15 +358,104 @@ function buildReplyReminder(report, inputRules) {
   // 按上一轮的具体问题加一句针对性要求，只说格式。不写「无需展示思考」之类的话：预设要求写思考时会互相打架，
   // 预填了思考开头的模型可能干脆不写思考、直接在思考区里写正文
   const extra = [];
+  const unparsed = report.issues.find((issue) => issue.kind === "unparsed");
+  if (unparsed) extra.push(`上一轮在 <${unparsed.tag}> 前面先写了文字：回复的第一个字就是 <${unparsed.tag}>，前面不写任何内容。`);
   if (kinds.has("swallowed") || kinds.has("reasoning") || kinds.has("stranded")) extra.push(`上一轮的输出被写进了思考区：思考标签必须在${report.layout?.head?.length ? "第一个输出块（正文或正文前的块）" : ` ${body} `}开始之前闭合。`);
   if (report.issues.some((issue) => issue.kind === "outside" && issue.text.startsWith("正文标签前"))) extra.push(`上一轮在 ${body} 之前直接输出了分析文字：正文标签外不要写任何分析、计划或说明。`);
   else if (kinds.has("outside")) extra.push(`上一轮在 </${rules.bodyTag}> 之后还有零散文字：正文结束后不追加说明或总结。`);
   if (kinds.has("leak")) extra.push(`正文内不得出现思考标签。`);
   const sure = mis?.pairs.filter((p) => p.sure) || [];
-  if (sure.length) for (const { tag, block } of sure) extra.push(`上一轮把 <${tag}> 写成了 <${block.name}>：请用 <${tag}>…</${tag}>，标签名一字不改，不要输出 <${block.name}>。`);
+  // 2.8.1 不写出错误的标签名：提醒在最后一条消息的位置，写出「不要输出 <状态栏>」反而让模型照抄，自动修正后每轮都提醒，错名一直延续
+  if (sure.length) for (const { tag } of sure) extra.push(`上一轮 <${tag}> 的标签名写错了：外层标签必须写作 <${tag}>…</${tag}>，一字不改。`);
   else if (mis?.suspects.length) extra.push(`上一轮没有 ${mis.missing.map((t) => `<${t}>`).join("、")}：必需标签的名字一字不改，不要换成别的标签名。`);
+  // 同样不写出外层的错误标签名
+  for (const tag of new Set((report.wrapped || []).map((w) => w.tag))) extra.push(`上一轮在 <${tag}> 外面多套了一层标签：<${tag}>…</${tag}> 直接输出，外面不套其他标签。`);
   if (kinds.has("missing")) extra.push(`上一轮掉了标签：开头和结尾的标签名一字不改。`);
+  // 2.9.0 有范本时照范本的标签顺序写；范本里没有的必需标签补在后面
+  if (rules.skeleton) {
+    const has = (list, tag) => list.some((x) => x.toLowerCase() === tag.toLowerCase());
+    const ordered = [...rules.skeleton, ...tags.filter((tag) => !has(rules.skeleton, tag))];
+    return `【回复格式提醒】请按这个顺序输出，标签名一字不改，各完整成对出现一次：${ordered.map((tag) => `<${tag}>…</${tag}>`).join("、")}。全部置于思考标签之外。${extra.join("")}正文不夹入思考步骤或内部分析。这条提醒只管格式，剧情照常接着写。`;
+  }
   return `【回复格式提醒】请让 ${tags.map((tag) => `<${tag}>…</${tag}>`).join("、")} 各完整成对出现一次，准确闭合，并置于思考标签之外。${extra.join("")}正文不夹入思考步骤或内部分析。这条提醒只管格式，剧情照常接着写。`;
+}
+
+// 2.9.0 范本：一份格式正确的回复里，思考标签之外最外层的标签名，按出现顺序（不存正文）
+function replySampleSkeleton(text, inputRules) {
+  const rules = normalizeReplyRules(inputRules);
+  const thinking = new Set(rules.thinkingTags.map((tag) => tag.toLowerCase()));
+  const names = [];
+  for (const b of replyTopBlocks(String(text == null ? "" : text))) {
+    if (b.key === REPLY_FENCE_KEY || thinking.has(b.key) || names.some((x) => x.toLowerCase() === b.key)) continue;
+    try { names.push(replyRuleTag(b.name, "范本标签", "required")); } catch {}
+    if (names.length >= 12) break;
+  }
+  return names;
+}
+// 2.9.0 按范本诊断：把一份格式正确的回复交给检查器，凡是报出的问题都算设置与范本不符，逐条给出改法。
+// patch 是可以直接写回设置的改动（bodyTag / requiredTags / allowOutside / enabled / autoFix）；改设置消除不了的只说明原因。
+// after 是按 patch 改完后再查一遍的结果
+function diagnoseReplySample(text, inputRules, extra = {}) {
+  const rules = normalizeReplyRules(inputRules);
+  const source = String(text == null ? "" : text);
+  const report = checkReplyFormat(source, rules, extra);
+  const low = (tag) => tag.toLowerCase();
+  const thinking = new Set(rules.thinkingTags.map(low));
+  const blocks = replyTopBlocks(source).filter((b) => b.key !== REPLY_FENCE_KEY && !thinking.has(b.key));
+  let required = [...rules.requiredTags];
+  const advice = [], patch = {}, done = new Set();
+  const once = (key) => done.has(key) ? false : (done.add(key), true);
+  const drop = (tag) => { required = required.filter((t) => low(t) !== low(tag)); };
+  for (const issue of report.issues) {
+    const isBody = issue.tag && low(issue.tag) === low(rules.bodyTag);
+    if (issue.kind === "missing" && isBody) {
+      if (!once("body")) continue;
+      const cands = blocks.filter((b) => !required.some((t) => low(t) === b.key));
+      const pick = cands.find((b) => REPLY_BODY_ALIASES.includes(b.key)) || cands.slice().sort((a, b) => (b.end - b.start) - (a.end - a.start))[0];
+      if (pick) {
+        patch.bodyTag = pick.name;
+        advice.push({ text: `范本用 <${pick.name}> 包正文，设置里填的是 <${rules.bodyTag}>：正文标签改为 ${pick.name}。` });
+      } else {
+        patch.enabled = false;
+        patch.autoFix = false;
+        advice.push({ text: `范本没有用标签包正文，设置却要求 <${rules.bodyTag}>：关闭「下一轮提醒 AI」和「自动修正回复问题」。` });
+      }
+    } else if (issue.kind === "missing" && issue.tag) {
+      if (!once(`req:${low(issue.tag)}`)) continue;
+      const pair = report.misnamed?.pairs.find((p) => low(p.tag) === low(issue.tag));
+      drop(issue.tag);
+      if (pair) {
+        required.push(pair.block.name);
+        advice.push({ text: `范本里没有 <${issue.tag}>，同一位置是 <${pair.block.name}>：必需标签 ${issue.tag} 改为 ${pair.block.name}。` });
+      } else advice.push({ text: `范本里没有 <${issue.tag}>：从必需标签中去掉 ${issue.tag}。` });
+    } else if (issue.kind === "wrapped") {
+      const w = (report.wrapped || []).find((x) => low(x.tag) === low(issue.tag));
+      if (!w || !once(`wrap:${w.block.key}`)) continue;
+      required.push(w.block.name);
+      advice.push({ text: `范本里 <${w.tag}> 外面有一层 <${w.block.name}>：把 ${w.block.name} 也填进必需标签，这一层即按正常处理。` });
+    } else if (issue.kind === "duplicate" && issue.tag && !isBody) {
+      if (!once(`dup:${low(issue.tag)}`)) continue;
+      drop(issue.tag);
+      advice.push({ text: `范本里 <${issue.tag}> 出现多次，必需标签按各出现一次检查：从必需标签中去掉 ${issue.tag}。` });
+    } else if (issue.kind === "outside") {
+      if (!once("outside")) continue;
+      patch.allowOutside = true;
+      advice.push({ text: "范本在正文标签外有成段文字：勾选「正文标签外允许有文字」。" });
+    } else advice.push({ text: `改设置消除不了：${issue.text}。请确认这份范本本身完整、未被截断。`, manual: true });
+  }
+  const same = required.length === rules.requiredTags.length && required.every((t, i) => t === rules.requiredTags[i]);
+  if (!same) patch.requiredTags = required.filter((t, i) => required.findIndex((x) => low(x) === low(t)) === i);
+  let next = rules;
+  try { next = normalizeReplyRules({ ...rules, ...patch, skeleton: undefined }); } catch {}
+  const changed = Object.keys(patch).length > 0;
+  // 改了正文标签后才查得到的问题（如正文外的文字）：按改后的设置再诊断，合并成一次给出
+  const depth = extra.depth || 0;
+  if (changed && depth < 3) {
+    const more = diagnoseReplySample(source, next, { ...extra, depth: depth + 1 });
+    const fresh = more.advice.filter((a) => !a.manual || !advice.some((x) => x.text === a.text));
+    return { report, advice: [...advice, ...fresh.filter((a) => !advice.some((x) => x.text === a.text))], patch: { ...patch, ...more.patch }, after: more.after, skeleton: more.skeleton };
+  }
+  return { report, advice, patch, after: changed ? checkReplyFormat(source, next, extra) : report, skeleton: replySampleSkeleton(source, next) };
 }
 
 // ---- 修正标签：只改名、补齐或移动标签，不增删正文文字。修不了的返回 null，交给人工。
@@ -457,6 +606,16 @@ function planReplyFix(text, inputRules, extra = {}) {
   // 紧挨着正文的块：后面的完整块都算正文外的输出；前面的只认前几条回复里出现在正文外的，免得把思考里的步骤块搬出来
   const nearBody = (b, side) => b.key !== bodyKey && !thinking.has(b.key) && (side === "tail" || known.has(b.key));
   const bodyTokens = () => replyTagTokens(replyCheckMask(mes), new Set([bodyKey])).filter((t) => !t.selfClosing);
+  // 0a.（2.11.9）思考块前多了几个字、酒馆没解析：前面这段和思考块里的内容一起移进思考区，与酒馆解析的结果一样不带标签。
+  //     思考块里裹着正文的交给后面的步骤
+  {
+    const u = replyUnparsed(mes, replyCheckMask(mes), rules, { parseTag: extra.parseTag, reasoning });
+    if (u && !bodyTokens().some((t) => t.start > u.open.start && t.start < u.close.start)) {
+      reasoning = [mes.slice(0, u.open.start).trim(), mes.slice(u.open.end, u.close.start).trim()].filter(Boolean).join("\n");
+      mes = mes.slice(u.close.end).trimStart();
+      steps.push(`把 <${u.tag}> 前面的 ${u.count} 个字和 <${u.tag}> 里的思考一起移进思考区`);
+    }
+  }
   // 0. 思考外泄（爆思维链，2.4.1）：回复开头一段没被任何标签包住的文字，原样移进思考区。
   //    开头若是标签（如没闭合的 <thinking>）交给后面的步骤；只移到下一行开头的标签或注释为止，后面的锚定注释、标题等不动
   {
@@ -515,6 +674,11 @@ function planReplyFix(text, inputRules, extra = {}) {
       mes = mes.slice(0, block.start) + `<${tag}>` + mes.slice(openEnd, closeStart) + `</${tag}>` + mes.slice(block.end);
       steps.push(`把 <${block.name}>…</${block.name}> 改名为 <${tag}>…</${tag}>`);
     }
+  }
+  // 2c.（2.8.3）必需标签外面多套的一层预设没用到的标签：去掉外层的开始、结束标签，里面不动
+  for (const w of replyWrapped(mes, rules, extra.knownTags).reverse()) {
+    mes = mes.slice(0, w.block.start) + mes.slice(w.openEnd, w.closeStart).trim() + mes.slice(w.block.end);
+    steps.push(`去掉 <${w.tag}> 外面多套的 <${w.block.name}>…</${w.block.name}>`);
   }
   // 3. 正文落在思考标签里
   {
@@ -594,7 +758,7 @@ function planReplyFix(text, inputRules, extra = {}) {
     }
   }
   if (!steps.length) return null;
-  return { text: mes, reasoning, reasoningChanged: reasoning !== (typeof extra.reasoning === "string" ? extra.reasoning : null), steps, after: checkReplyFormat(mes, rules, { reasoning: reasoning || "", layout, knownTags: extra.knownTags }) };
+  return { text: mes, reasoning, reasoningChanged: reasoning !== (typeof extra.reasoning === "string" ? extra.reasoning : null), steps, after: checkReplyFormat(mes, rules, { reasoning: reasoning || "", layout, knownTags: extra.knownTags, parseTag: extra.parseTag }) };
 }
 
 // 从预设开着的条目里猜正文标签：数各候选标签被写成 <标签> 的次数，取最多的。

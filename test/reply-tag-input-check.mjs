@@ -1,4 +1,4 @@
-// 正文格式检查窗口：标签填错时报错写在那个输入框下面；全角、零宽字符、尖括号、输入法的「——」清理后照常保存。
+// 「回复 → 规则」页：标签填错时报错写在那个输入框下面；全角、零宽字符、尖括号、输入法的「——」清理后照常保存（离开输入框即保存）。
 // 先构建并在仓库根目录运行 8765 静态服务。用法：PW_CHROME=/usr/bin/chromium node test/reply-tag-input-check.mjs
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -11,10 +11,9 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(URL);
   await page.waitForFunction(() => window.__presetAtelier?.open);
-  await page.evaluate(() => window.__presetAtelier.open('cot'));
-  await page.click('[data-reply-format]');
-  const required = page.locator('.pa-sheet [data-r="required"]');
-  const err = page.locator('.pa-sheet [data-err="required"]');
+  await page.evaluate(() => window.__presetAtelier.open('reply-rules'));
+  const required = page.locator('[data-page=reply] [data-r="required"]');
+  const err = page.locator('[data-page=reply] [data-err="required"]');
   await required.waitFor();
 
   // 填错：离开输入框就在框下面报错，框标红
@@ -31,22 +30,19 @@ try {
   assert.equal(await required.getAttribute('aria-invalid'), null);
   ok('改动时清掉报错');
 
-  // 点保存：报错在框下面、滚到框那里，不写在窗口底部
-  await page.locator('.pa-sheet [data-r="sample"]').scrollIntoViewIfNeeded();
-  await page.click('.pa-sheet-actions .pa-btn-primary');
+  // 离开输入框时仍有错：报错留在框下面，不写在结果区，也不保存
+  await required.blur();
   await err.waitFor();
-  assert.equal(await page.locator('.pa-sheet [data-r="result"]').textContent(), '', '底部结果区不放这条报错');
-  assert.equal(await page.evaluate(() => document.activeElement?.dataset?.r), 'required', '光标回到出错的框');
-  const box = await required.boundingBox();
-  assert.ok(box && box.y > 0 && box.y < 844, '出错的框滚进了屏幕');
-  ok('保存时报错在框下面，并滚到这个框');
+  assert.equal(await page.locator('[data-page=reply] [data-r="result"]').textContent(), '', '结果区不放这条报错');
+  assert.equal(Object.keys(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.replyGuard || {})).length, 0, '有错的标签不保存');
+  ok('有错时离开输入框：报错在框下面，不保存');
 
   // 零宽字符、全角、尖括号、输入法的「——」：清理后保存
-  await required.fill('lxs​_status、<状态栏>，ｍｅｍｏ；mood——bar');
-  await page.click('.pa-sheet-actions .pa-btn-primary');
-  await page.locator('.pa-sheet').waitFor({ state: 'detached' });
+  await required.fill('card​_status、<状态栏>，ｍｅｍｏ；mood——bar');
+  await required.blur();
+  await page.waitForTimeout(200);
   const saved = await page.evaluate(() => Object.values(window.SillyTavern.getContext().extensionSettings.presetAtelier.replyGuard || {})[0]?.requiredTags);
-  assert.deepEqual(saved, ['lxs_status', '状态栏', 'memo', 'mood_bar']);
+  assert.deepEqual(saved, ['card_status', '状态栏', 'memo', 'mood_bar']);
   ok('看不见的字符、全角、尖括号和「——」清理后照常保存');
 
   assert.deepEqual(errors, []);

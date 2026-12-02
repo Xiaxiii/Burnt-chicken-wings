@@ -16,9 +16,10 @@ try {
   await page.goto(URL);
   await page.waitForFunction(() => window.__presetAtelier?.open);
   await page.addStyleTag({ content: FOREIGN });
-  await page.evaluate(() => window.__presetAtelier.open());
+  // 2.7.1 默认配色「素」的输入框本来就是白底，这里用跟随酒馆主题（深色）区分
+  await page.evaluate(() => { const st = window.SillyTavern.getContext().extensionSettings; Object.assign(st.presetAtelier || (st.presetAtelier = {}), { theme: "follow", ui271: true }); window.__presetAtelier.open(); });
   await page.click('#pa-root [data-tool=search]');
-  const q = page.locator('#pa-root .pa-findrow .pa-input');
+  const q = page.locator('#pa-root [data-page=organize] .pa-findrow .pa-input');
   await q.waitFor();
   const look = (loc) => loc.evaluate((x) => { const s = getComputedStyle(x); return { radius: s.borderTopLeftRadius, margin: s.marginBottom, type: x.type, mode: x.inputMode, hint: x.enterKeyHint }; });
   const a = await look(q);
@@ -27,23 +28,28 @@ try {
   assert.equal(a.mode, 'search'); assert.equal(a.hint, 'search');
   assert.notEqual(await q.evaluate((x) => getComputedStyle(x).backgroundColor), 'rgb(255, 255, 255)', '搜索框底色是配色里的');
   const wrap = (sel) => page.locator(sel).evaluate((x) => { const s = getComputedStyle(x); return [s.backgroundColor, s.paddingBottom, s.borderTopWidth]; });
-  assert.deepEqual(await wrap('#pa-root .pa-findrow'), ['rgba(0, 0, 0, 0)', '0px', '0px'], '外面那层没有外来的底色、下边距');
+  assert.deepEqual(await wrap('#pa-root [data-page=organize] .pa-findrow'), ['rgba(0, 0, 0, 0)', '0px', '0px'], '外面那层没有外来的底色、下边距');
   ok('整理页搜索框不受别处按类型、类名、搜索键改的样式影响，键盘照样是搜索键');
 
-  // 选预设的列表、选择模型的搜索框
+  // 选预设的列表、选择模型的搜索框（2.13.0 搜索框原位展开盖住工具栏，先收起）
+  await page.click('#pa-root [data-page=organize] [data-tool=searchclose]'); await page.waitForTimeout(250);
+  // 2.14.0 列表有 6 项以上才显示搜索框：先多放几个预设
+  await page.evaluate(() => { const m = window.__mock; for (let i = 1; i <= 6; i++) { m.names.push(`备用预设${i}`); m.presets.push(structuredClone(m.presets[0])); } });
   await page.click('#pa-root .pa-toolbar .pa-namebtn');
   const nq = page.locator('.pa-sheet .pa-npick-q');
   await nq.waitFor();
   const n = await look(nq);
-  assert.notEqual(n.radius, '0px'); assert.equal(n.margin, '0px');
+  // 2.14.0 下拉里的搜索栏本来就是无框直角、只有一条底线；检查外来的边框、白底、下边距都没加上
+  assert.equal(n.margin, '0px');
+  assert.deepEqual(await nq.evaluate((x) => { const s = getComputedStyle(x); return [s.borderTopWidth, s.backgroundColor === 'rgb(255, 255, 255)']; }), ['0px', false], '没有外来的边框和白底');
   // 2.5.17 列表外面几层和列表行不被刷成白底（弹窗的画要透出来）
   const bgs = await page.evaluate(() => ['.pa-npick', '.pa-npick-list', '.pa-npick-item'].map((q) => getComputedStyle(document.querySelector('.pa-sheet ' + q)).backgroundColor));
   assert.deepEqual(bgs.slice(0, 2), ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], '列表外层没有外来的底色');
   assert.notEqual(bgs[2], 'rgb(250, 250, 250)', '列表行用配色里的底色');
-  await page.click('.pa-sheet-mask:not(.pa-out) .pa-sheet-x'); await page.waitForTimeout(200);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(250); // 2.12.24 起选择器是贴按钮的浮层，没有 ✕，按 Esc 或点外面关
   await page.evaluate(() => {
     document.body.insertAdjacentHTML('beforeend', '<select id="model_custom_select"><option value="m1">m1</option><option value="m2">m2</option></select><input id="custom_model_id">');
-    window.__presetAtelier.open('more', 'schemes');
+    window.__presetAtelier.open('conn');
   });
   await page.click('#pa-root [data-a=livemodel]');
   const mq = page.locator('.pa-sheet .pa-mfind .pa-input');
@@ -51,10 +57,10 @@ try {
   const m = await look(mq);
   assert.notEqual(m.radius, '0px'); assert.equal(m.margin, '0px');
   assert.deepEqual(await wrap('.pa-sheet .pa-mfind'), ['rgba(0, 0, 0, 0)', '0px', '0px']);
-  await page.click('.pa-sheet-mask:not(.pa-out) .pa-sheet-x'); await page.waitForTimeout(200);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(250); // 2.12.24 起选择器是贴按钮的浮层，没有 ✕，按 Esc 或点外面关
   ok('选预设、选择模型的搜索框同样不受影响');
 
-  await page.evaluate(() => window.__presetAtelier.open('more'));
+  await page.evaluate(() => window.__presetAtelier.open('conn'));
   await page.click('#pa-root [data-a=new]');
   const key = page.locator('.pa-sheet [data-f=key]').first();
   await key.waitFor();
