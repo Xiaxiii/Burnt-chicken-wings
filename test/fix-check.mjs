@@ -1,5 +1,5 @@
 // 1.9.0 阶段 A 修复的端到端检查：保存中删除不复活（FIX-12）、方案「使用中」与实际一致（FIX-07）、
-// 本地密钥重新存进密钥库后记下编号（FIX-09）、只清当前账号的草稿（FIX-01）。用法同 clean-check.mjs
+// 本地密钥重新存进密钥库后记下编号（FIX-09）、只清当前账号的草稿（FIX-01）。先构建并在仓库根目录运行 8765 静态服务
 import { chromium } from "playwright";
 import assert from "node:assert";
 import { expandAll } from "./choose.mjs";
@@ -47,15 +47,17 @@ async function boot(ctx) {
   await page.locator(".pa-list .pa-row .pa-switch").first().click();
   await page.waitForTimeout(600); // 自动保存已发出，还没回来
   assert.ok(log.includes("save-start:" + nameA) && !log.includes("save-end:" + nameA), "保存正在进行");
-  // 用户在酒馆里换到了别的预设，再去清理页删除甲
-  await page.evaluate(() => { window.__mock.live.preset_settings_openai = "乙预设"; window.__presetAtelier.open("clean"); });
-  await page.waitForTimeout(300);
-  await page.click('[data-f="all"]'); await page.waitForTimeout(200);
-  await page.click(`.pa-crow:has-text("${nameA}") input[data-c=pick]`);
-  await page.click('[data-c="del"]'); await page.waitForTimeout(200);
-  // 备份不强制：弹窗里有「下载备份」，不点就直接删
-  assert.ok(await page.$('.pa-sheet button:has-text("下载备份")'));
-  await page.click(".pa-sheet .pa-btn-danger");
+  // 用户在酒馆里换到了别的预设，再在预设选择浮层里删除甲（2.15.0 起：垃圾桶 → 勾选 → 长按 ✓）
+  await page.evaluate(() => { window.__mock.live.preset_settings_openai = "乙预设"; });
+  const top = ".pa-sheet-mask:not(.pa-out)";
+  await page.click("[data-page=organize] .pa-picker-slot .pa-namebtn");
+  await page.waitForSelector(`${top} .pa-sheet-pop`);
+  await page.click(`${top} [data-np=delmany]`);
+  await page.waitForTimeout(350);
+  await page.locator(`${top} .pa-dm-item`).filter({ has: page.locator(".pa-dm-name", { hasText: new RegExp(`^${nameA.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) }).click();
+  await page.waitForTimeout(450); // 等 ✓ 滑出
+  const b = await page.locator(`${top} .pa-rdb-open .pa-rdb-ok`).boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.waitForTimeout(1750); await page.mouse.up();
   await page.waitForTimeout(3500);
   assert.deepEqual(log.filter((x) => x === "delete" || x.endsWith(nameA)), ["save-start:" + nameA, "save-end:" + nameA, "delete"], "保存结束后才删除");
   await page.waitForTimeout(800);

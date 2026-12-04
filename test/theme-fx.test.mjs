@@ -61,7 +61,8 @@ test("edit sheet uses unified document scroll while preserving full-screen expan
   const css = fs.readFileSync(path.join(process.cwd(), "src/ui/style.css"), "utf8");
   const org = fs.readFileSync(path.join(process.cwd(), "src/ui/organize.js"), "utf8");
   assert.match(css, /\.pa-sheet\.pa-sheet-edit\s*>\s*\.pa-sheet-body\s*\{[^}]*display:\s*block\s*!important;[^}]*overflow-y:\s*auto\s*!important;/s);
-  assert.match(css, /\.pa-sheet\.pa-sheet-edit\s+\.pa-edit-text\s*\{[^}]*overflow-y:\s*hidden\s*!important;/s);
+  // 3.0.2 正文框按内容撑开；万一量矮了框里还能滚到末尾，不裁掉
+  assert.match(css, /\.pa-sheet\.pa-sheet-edit\s+\.pa-edit-text\s*\{[^}]*overflow-y:\s*auto\s*!important;/s);
   assert.ok(org.includes("pa-sheet-expanded"), "Must keep two-stage full-screen expand behavior");
 });
 

@@ -73,6 +73,9 @@ try {
 
   // 2) 获取模型列表：每个密钥各拉一次，行尾显示数量；选择框按模型列，标出分组
   await page.click(".pa-sheet [data-f=fetch]");
+  // 3.0.0 起获取后不自动弹出选择框，提示到上方「模型」里选
+  await page.waitForFunction(() => window.__toasts.some((t) => /已获取 \d+ 个模型，可在上方「模型」中选用/.test(t)), null, { timeout: 15000 });
+  await page.click(".pa-sheet [data-f=modelbtn]");
   await page.locator(".pa-kpick").waitFor();
   assert.deepEqual(await page.locator(".pa-sheet .pa-key-cnt").allInnerTexts(), ["✓ 2", "✓ 4"]);
   assert.equal(await page.locator(".pa-kview button.on").innerText(), "按模型", "默认按模型");

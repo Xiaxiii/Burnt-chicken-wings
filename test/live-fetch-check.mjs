@@ -1,6 +1,7 @@
 // 2.4.0 当前连接：模型旁的「拉取」「测试」；拉取到列表后模型框才出现 ▾。先构建并在仓库根目录运行 8765 静态服务。
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { hold } from './hold.mjs';
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const errors = [];
 const ok = (m) => console.log('✓', m);
@@ -115,8 +116,7 @@ try {
   await page.waitForTimeout(100);
   assert.equal((await cats())[1].name, '出图模型');
   await page.locator('.pa-cat-more').nth(1).click();
-  await topSheet().locator('.pa-pick-item', { hasText: '删除分类' }).click();
-  await topSheet().locator('.pa-btn-danger').click();
+  await hold(page, topSheet().locator('.pa-pick-item', { hasText: '删除分类' })); // 2.15.3 长按删除，无确认框
   await page.waitForTimeout(100);
   assert.deepEqual((await cats()).map((c) => c.name), ['我的 Claude']);
   assert.deepEqual(await heads(), ['我的 Claude', 'Gemini'], '删掉的分类里的模型回到自动段');

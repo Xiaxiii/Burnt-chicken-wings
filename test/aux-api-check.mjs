@@ -3,6 +3,7 @@
 // 主 API 的反向代理不带过去；使用中的密钥临时换成渠道的，收到回复后换回；换着时酒馆开始生成，先换回来。
 // 用法：在仓库根目录 bash test/run-browser.sh（需要 test/site/zsx.json 和 8765 端口的静态服务）
 import { chromium } from "playwright";
+import { hold } from "./hold.mjs";
 import { choose } from "./choose.mjs";
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -229,17 +230,14 @@ await page.waitForTimeout(300);
 await page.evaluate(() => window.__presetAtelier.open("aux"));
 await page.waitForTimeout(300);
 await chRow(sf.id).locator('[data-a="edit"]').click();
-await page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "删除" }).click();
 await page.waitForTimeout(300);
-// 2.12.16 确认框叠在渠道编辑窗上面：先点「取消」，编辑窗还在
+// 2.15.3 删除改成长按：只点一下提示长按，编辑窗还在
 const lastSheet = () => page.locator(".pa-sheet-mask:not(.pa-out)").last();
-await lastSheet().locator(".pa-sheet-actions .pa-btn", { hasText: "取消" }).click();
-await page.waitForTimeout(300);
-check(await page.locator(".pa-sheet-mask:not(.pa-out)").count() === 1 && (await lastSheet().locator(".pa-sheet-head").innerText()).includes("编辑"), "删除确认框点取消：渠道编辑窗还在");
 await lastSheet().locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }).click();
 await page.waitForTimeout(300);
-await lastSheet().locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }).click();
-await page.waitForTimeout(500);
+check(await page.locator(".pa-sheet-mask:not(.pa-out)").count() === 1 && (await lastSheet().locator(".pa-sheet-head").innerText()).includes("编辑"), "只点一下删除：渠道编辑窗还在");
+await hold(page, lastSheet().locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }));
+await page.waitForTimeout(300);
 const del = await aux();
 check(del.channels.length === 1 && !del.use.review && !(await page.evaluate((id) => window.__secrets().some((x) => x.id === id), sf.secretId)), "删除渠道：用途改回跟随主 API，密钥从密钥库删掉");
 // 2.11.23 的设置（aux[用途] = { siteId, model }）换成渠道

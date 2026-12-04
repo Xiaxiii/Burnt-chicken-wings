@@ -4,6 +4,8 @@ import { chromium } from 'playwright';
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const errors = [];
 const ok = (m) => console.log('✓', m);
+// 弹窗升起有动画，量位置前等它停下
+const settle = (pg) => pg.waitForFunction(() => { const s = document.querySelector('.pa-sheet-mask:not(.pa-out) .pa-sheet'); return s && s.getAnimations({ subtree: true }).every((a) => a.playState !== 'running'); }, null, { timeout: 5000 });
 try {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
@@ -31,9 +33,9 @@ try {
   };
   await page.locator('.pa-plan-sites .pa-site-mhead .pa-srow-main').click();
   const keyNames = () => page.locator('.pa-sheet .pa-key-name').evaluateAll((xs) => xs.map((x) => x.value).join(''));
-  await page.locator('.pa-sheet .pa-keyrow').first().waitFor();
+  await page.locator('.pa-sheet .pa-keyrow').first().waitFor(); await settle(page);
   // 2.14.0 弹窗居中、变矮：先把要拖的那行滚到弹窗中间，免得被底栏盖住或贴着边缘自动滚动
-  await page.locator('.pa-sheet .pa-key-grip').nth(2).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await page.locator('.pa-sheet .pa-key-grip').nth(2).evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
   const top = (await page.locator('.pa-sheet .pa-keyrow').first().boundingBox()).y;
   await touchDrag(page.locator('.pa-sheet .pa-key-grip').nth(2), top + 4);
   assert.equal(await keyNames(), 'CAB', '拖过两行，不止挪一格');
@@ -68,8 +70,8 @@ try {
     window.__presetAtelier.open('conn');
   });
   await mp.locator('.pa-plan-sites .pa-site-mhead .pa-srow-main').click();
-  await mp.locator('.pa-sheet .pa-keyrow').first().waitFor();
-  await mp.locator('.pa-sheet .pa-key-grip').nth(2).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await mp.locator('.pa-sheet .pa-keyrow').first().waitFor(); await settle(mp);
+  await mp.locator('.pa-sheet .pa-key-grip').nth(2).evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
   const g = await mp.locator('.pa-sheet .pa-key-grip').nth(2).boundingBox();
   const r0 = await mp.locator('.pa-sheet .pa-keyrow').first().boundingBox();
   await mp.mouse.move(g.x + g.width / 2, g.y + g.height / 2);

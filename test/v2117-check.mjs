@@ -2,6 +2,7 @@
 // 变量页不是当前预设时快照按钮变灰；三段分组开关没有中间档时不画中间圆点。
 // 先构建并在仓库根目录运行 8765 静态服务。用法：node test/v2117-check.mjs
 import { chromium } from "playwright";
+import { hold } from "./hold.mjs";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const ok = (m) => console.log("✓", m);
@@ -95,10 +96,7 @@ try {
   assert.ok((await live()).includes("一步新建（副本）"), "编辑窗里复制");
   await page.locator(".pa-row", { hasText: "一步新建（副本）" }).first().locator("[data-act=peek]").click();
   await page.waitForTimeout(300);
-  await page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "删除" }).click();
-  await page.waitForTimeout(250);
-  await page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "删除" }).last().click();
-  await page.waitForTimeout(500);
+  await hold(page, page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "删除" })); // 2.15.3 长按删除，无确认框
   assert.ok(!(await live()).includes("一步新建（副本）"), "编辑窗里删除");
   ok("条目：新建直接打开编辑窗；编辑窗里复制、删除");
 

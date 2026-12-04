@@ -88,7 +88,8 @@ const quick = (page) => page.$eval("#pa-settings .pa-set-quick", (x) => x.textCo
   await page.screenshot({ path: S + "k-1-compat.png", fullPage: true });
   // 体检导出的报告里带上这次检查结果
   await page.evaluate(() => window.__presetAtelier.open("more", "health"));
-  await page.waitForSelector(".pa-health-body .pa-kv", { state: "attached" });
+  // 3.0.0 体检页改版：检查完成后标题不再是「正在检查…」，「导出报告」在页脚
+  await page.waitForFunction(() => { const h = document.querySelector('[data-page=health] [data-mh="headline"]'); return h && !/正在检查/.test(h.textContent); }, null, { timeout: 15000 });
   const rd = page.waitForEvent("download");
   await page.click('[data-h="export"]');
   const rep = JSON.parse(await (await import("node:fs")).promises.readFile(await (await rd).path(), "utf8"));

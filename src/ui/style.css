@@ -10943,3 +10943,6 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 #pa-root .pa-sync-main > small { font-size: var(--pa-fs-s); color: var(--pa-dim); line-height: 1.4; overflow-wrap: anywhere; }
 #pa-root .pa-sync-from { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--pa-dim) 60%, transparent); }
 #pa-root .pa-sync-to { color: var(--pa-text); }
+
+/* 3.0.8 余额两行：上方 12px 外边距穿出容器，展开动画量到的高度比停下后多一截，结束时跳一下。外边距并进内边距，看起来一样 */
+#pa-root#pa-root .pa-live .pa-bal-acc > .pa-live-kv { margin-top: 0; padding-top: 24px; }

@@ -33,7 +33,7 @@ await page.locator(".pa-plan-sites .pa-site b", { hasText: "B站" }).click(); aw
 await page.click('.pa-sheet [data-f="fetch"]'); await page.waitForTimeout(800);
 assert.deepEqual(rotations, ["k2", "k1"], "换到站点的密钥，拉完换回");
 assert.equal(await page.evaluate(async () => (await import("/test/site/scripts/secrets.js")).secret_state.api_key_custom.find((s) => s.active)?.id), "k1");
-assert.ok((await page.evaluate(() => window.__toasts)).includes("success:已获取 2 个模型"));
+assert.ok((await page.evaluate(() => window.__toasts)).includes("success:已获取 2 个模型，可在上方「模型」中选用"));
 ok("拉取模型：换密钥走接口，不触发酒馆重新加载预设，拉完换回原密钥");
 assert.deepEqual(errs, []);
 await browser.close();

@@ -3,6 +3,7 @@
 // 「更多」四页在手机、平板宽度和素白、夜雾下不横向溢出、无报错。
 // 先构建并在仓库根目录运行 8765 静态服务。用法：node test/v2119-check.mjs
 import { chromium } from "playwright";
+import { hold } from "./hold.mjs";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const ok = (m) => console.log("✓", m);
@@ -168,7 +169,7 @@ try {
     window.__presetAtelier.open("aux");
   });
   await ap.waitForTimeout(400);
-  assert.equal(await ap.locator(".pa-aux-row[data-use]").count(), 2, "两张功能卡各有模型框");
+  assert.equal(await ap.locator(".pa-aux-row[data-use]").count(), 3, "三张功能卡（缝合、思维链、语义审查）各有模型框");
   assert.equal(await ap.locator(".pa-aux-fn [data-a=edit]").count(), 0, "功能卡上没有编辑按钮");
   assert.match(await ap.locator('.pa-aux-row[data-use="suture"]').innerText(), /跟随主 API/);
   assert.ok(await ap.locator('.pa-aux-row[data-use="suture"] .pa-aux-dot.is-follow').count(), "跟随主 API 是空心圆点");
@@ -232,9 +233,7 @@ try {
   await ap.keyboard.press("ArrowDown");
   await ap.waitForTimeout(200);
   assert.deepEqual((await S(ap)).aux.channels.map((c) => c.id).slice(0, 1), ["c2"], "同源组整组往下挪");
-  await ap.locator('.pa-aux-ch[data-ch="c2"] [data-a=delch]').click();
-  await ap.locator(`${top} .pa-btn-danger`).click();
-  await ap.waitForTimeout(300);
+  await hold(ap, ap.locator('.pa-aux-ch[data-ch="c2"] [data-a=delch]')); // 2.15.3 长按删除，无确认框
   assert.ok(!(await S(ap)).aux.channels.some((c) => c.id === "c2") && !(await S(ap)).aux.use.suture, "删除渠道，用它的功能改回跟随主 API");
   await ap.click(".pa-aux [data-a=chdone]");
   await ap.waitForTimeout(350);
@@ -263,7 +262,7 @@ try {
       await mp.evaluate(() => window.__presetAtelier.open("more", "look"));
       await mp.waitForTimeout(300);
       assert.equal(await mp.locator("[data-page=look] .pa-prefcard .pa-switch input").count(), 1, "设置偏好卡：防下拉开关（换聊天提示与推理格式已搬回方案页）");
-      assert.match(await mp.locator("[data-page=look] .pa-setfoot").innerText(), /2\.\d+\.\d+/, "页脚写版本");
+      assert.match(await mp.locator("[data-page=look] .pa-setfoot").innerText(), /\b\d+\.\d+\.\d+\b/, "页脚写版本");
       assert.equal(await mp.locator('[data-page=look] [data-bk="on"], [data-page=look] [data-set=backup]').count(), 0, "设置页不重复放自动备份");
     }
     await mp.context().close();

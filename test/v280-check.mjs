@@ -82,24 +82,14 @@ try {
   assert.doesNotMatch(await page.locator('.pa-bal').innerText(), /跨域/);
   ok('余额：站点不允许跨域时经酒馆后台查询');
 
-  // 提示点按关闭：真实 toastr 行为由酒馆提供，这里检查调用参数与点按关闭
-  await page.evaluate(() => {
-    window.__opts = [];
-    window.__cleared = 0;
-    const el = document.createElement('div');
-    el.className = 'toast'; el.id = 'tt'; el.textContent = 'x';
-    let c = document.getElementById('toast-container');
-    if (!c) { c = document.createElement('div'); c.id = 'toast-container'; c.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999'; document.body.append(c); }
-    c.append(el);
-    window.toastr = { success: (m, t2, o) => { window.__opts.push(o); return [el]; }, clear: () => { window.__cleared++; el.remove(); } };
-  });
+  // 提示点按关闭：面板开着时提示显示在面板里（.pa-toast），在最上层，点按即关
   await page.locator('[data-page=conn] [data-a=livefetch]').click();
-  await page.waitForFunction(() => window.__opts.length > 0);
-  assert.equal(await page.evaluate(() => window.__opts[0].tapToDismiss), true);
-  const z = await page.evaluate(() => [+getComputedStyle(document.getElementById('toast-container')).zIndex, +getComputedStyle(document.getElementById('pa-root')).zIndex]);
-  assert.ok(z[0] > z[1], `面板打开时提示在面板之上（${z}）`);
-  await page.locator('#tt').click();
-  assert.equal(await page.evaluate(() => window.__cleared), 1);
+  const tt = page.locator('#pa-root .pa-toast-host .pa-toast').last();
+  await tt.waitFor();
+  const top = await tt.evaluate((n) => { const r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+  assert.ok(top, '面板打开时提示在面板之上');
+  await tt.click();
+  await page.waitForFunction(() => !document.querySelector('#pa-root .pa-toast:not([data-closing])'));
   ok('提示：面板打开时浮在面板之上，点按即关闭');
 
   // 模型选择框：长名换行；搜索时段落可收起，换搜索词重新展开

@@ -1,6 +1,7 @@
 // 1.8.0 新功能的端到端检查：新建、复制、编辑角色和位置，已选清单，设置框改名，站点模型，缝进世界书后撤销。
 // 用法同 clean-check.mjs
 import { chromium } from "playwright";
+import { hold } from "./hold.mjs";
 import { choose, chooseSrcType, chooseDstType, expandAll, organizeTool } from "./choose.mjs";
 import assert from "node:assert";
 const exe = process.env.PW_CHROME || undefined;
@@ -86,8 +87,7 @@ await page.click('[data-st="go"]'); await page.waitForTimeout(500);
 await page.click(".pa-sheet-actions .pa-btn-primary"); await page.waitForTimeout(800);
 assert.equal(await wbCount(), n0 + 1);
 assert.ok(await page.isVisible('[data-st="wbundo"]'));
-await page.click('[data-st="wbundo"]'); await page.waitForTimeout(200);
-await page.click(".pa-sheet .pa-btn-danger"); await page.waitForTimeout(800);
+await hold(page, '[data-st="wbundo"]'); await page.waitForTimeout(400); // 2.15.3 长按撤销，无确认框
 assert.equal(await wbCount(), n0, "撤销后条目数恢复");
 ok("缝进世界书后撤销");
 

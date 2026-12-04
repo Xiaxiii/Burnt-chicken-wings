@@ -1,5 +1,6 @@
 // 2.12.0 预设 → 世界书（按角色卡绑定）、正则。用法同 clean-check.mjs
 import { chromium } from "playwright";
+import { hold } from "./hold.mjs";
 import assert from "node:assert";
 import { fileURLToPath } from "node:url";
 const S = fileURLToPath(new URL("./shots/", import.meta.url));
@@ -302,10 +303,7 @@ assert.strictEqual(await page.evaluate(() => window.__mock.live.extensions.regex
 // 删除全局正则
 await page.click('.pa-rx-row[data-kind="global"] .pa-name');
 await page.waitForSelector(".pa-sheet-rxedit");
-await page.click(".pa-sheet-rxedit .pa-btn-danger-soft");
-await page.waitForSelector(".pa-sheet-center");
-await page.click(".pa-sheet-center .pa-btn-danger");
-await page.waitForTimeout(300);
+await hold(page, ".pa-sheet-rxedit .pa-btn-danger-soft"); // 2.15.3 长按删除，无确认框
 assert.strictEqual(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.regex.length), 0, "删除全局正则");
 // 关面板时重新载入一次聊天（显示美化的正则改过）
 await page.click('[data-g="close"]');

@@ -103,7 +103,8 @@ function toastIcon(type) {
   return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 11v5"/><circle cx="12" cy="8.2" r=".8" fill="currentColor" stroke="none"/></svg>';
 }
 function toast(msg, type = "info") {
-  const plain = String(msg ?? "").replace(/<[^>]*>/g, "").trim();
+  // 3.0.8 提示都是纯文字，显示时转义；不再删掉「<…>」，免得「<blend>」「<think>」这类标签名被吃掉
+  const plain = String(msg ?? "").trim();
   const kind = ["success", "error", "warning", "info"].includes(type) ? type : "info";
   if (rootEl && !rootEl.hidden) {
     const host = toastHost();
@@ -1275,7 +1276,8 @@ const EASE_ACC = "cubic-bezier(0.2, 0, 0, 1)";
 function accIn(node, ms = 220) {
   node && (node._accTok = {});
   if (!node?.isConnected || reducedMotion() || typeof node.animate !== "function") return Promise.resolve();
-  const interrupting = !!node._accAnim;
+  // 3.0.8 只有还在播的动画才算打断；收起后被 cancel 的旧动画会让重新展开直接从全高开始，看不到展开
+  const interrupting = node._accAnim?.playState === "running";
   const fromH = interrupting ? node.offsetHeight : 1;
   const fromO = interrupting ? (parseFloat(getComputedStyle(node).opacity) || 0.35) : 0.35;
   node._accAnim?.cancel();

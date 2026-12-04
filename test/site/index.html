@@ -6,6 +6,14 @@ body{margin:0;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-se
 </style>
 <script src="jquery.min.js"></script>
 <script>
+// 面板开着时提示显示在面板里（.pa-toast），不走 toastr。测试里装的假 toastr 照样能收到：新出现的面板提示转给它
+new MutationObserver((ms) => {
+  for (const m of ms) for (const n of m.addedNodes) {
+    if (n.nodeType === 1 && n.classList.contains("pa-toast")) window.toastr?.[n.dataset.kind]?.(n.dataset.msg, "", { inPanel: true });
+  }
+}).observe(document.documentElement, { childList: true, subtree: true });
+</script>
+<script>
 (async () => {
   const load = async (u) => (await fetch(u)).json();
   // ako.json 是别人的预设（禁止二传），不在仓库里；本地放一份才会出现

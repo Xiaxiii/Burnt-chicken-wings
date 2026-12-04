@@ -2,6 +2,7 @@
 // 手机底栏五项都有文字；缝合页手机默认「从 | 到」切换；宽屏编辑栏 + 搜索时工具栏不压扁；清理 → 扩展数据不撑出屏幕。
 // 先构建并在仓库根目录运行 8765 静态服务。用法：node test/v2116-check.mjs
 import { chromium } from "playwright";
+import { hold } from "./hold.mjs";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const ok = (m) => console.log("✓", m);
@@ -33,11 +34,14 @@ try {
   await setup(page);
   await page.evaluate(() => window.__presetAtelier.open("organize"));
   await page.waitForTimeout(300);
-  const tabs = await page.$$eval(".pa-tabs button.pa-nav-work, .pa-tabs button.pa-nav-phone", (bs) => bs.filter((b) => b.offsetParent).map((b) => { const s = b.querySelector("span"); const r = b.getBoundingClientRect(); return { t: s.textContent, shown: getComputedStyle(s).display !== "none" && s.getBoundingClientRect().width > 10, w: Math.round(r.width) }; }));
+  // 3.0.0 底栏改成悬浮胶囊：当前这一项展开显示文字，其他只显示图标（有读屏名称）；整条不超出屏幕
+  const tabs = await page.$$eval(".pa-tabs button.pa-nav-work, .pa-tabs button.pa-nav-phone", (bs) => bs.filter((b) => b.offsetParent).map((b) => { const s = b.querySelector("span"); const r = b.getBoundingClientRect(); return { t: s.textContent, aria: b.getAttribute("aria-label"), cur: b.getAttribute("aria-current") === "page", shown: getComputedStyle(s).display !== "none" && s.getBoundingClientRect().width > 10, l: r.left, r: r.right }; }));
   assert.deepEqual(tabs.map((x) => x.t), ["预设", "缝合", "检查", "连接", "更多"]);
-  assert.ok(tabs.every((x) => x.shown), "五项都显示文字");
-  assert.ok(Math.max(...tabs.map((x) => x.w)) - Math.min(...tabs.map((x) => x.w)) <= 1, "五项等宽");
-  ok("手机底栏：五项图标加两字标签，等宽");
+  assert.deepEqual(tabs.filter((x) => x.cur).map((x) => x.t), ["预设"], "当前是预设");
+  assert.ok(tabs.find((x) => x.cur).shown, "当前这一项显示文字");
+  assert.ok(tabs.every((x) => x.aria === x.t), "每项都有读屏名称");
+  assert.ok(tabs.every((x) => x.l >= 0 && x.r <= 390), "五项都在屏幕里");
+  ok("手机底栏：五项图标，当前这一项展开显示文字");
 
   await page.evaluate(() => window.__presetAtelier.open("suture"));
   await page.waitForTimeout(300);
@@ -55,18 +59,15 @@ try {
   await page.click('.pa-wbe-row[data-uid="0"] .pa-name');
   await page.waitForTimeout(300);
   await page.fill('.pa-sheet [data-w="comment"]', "雾港（改过）");
+  // 2.15.3 删除改成长按：只点一下不删、窗口和填的字都还在；按住才删
   await sheetTop(page).locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }).click();
   await page.waitForTimeout(250);
-  assert.match(await sheetTop(page).innerText(), /删除条目/);
-  await answer(page, "取消");
-  assert.equal(await page.inputValue('.pa-sheet [data-w="comment"]'), "雾港（改过）", "取消删除后填的字还在");
-  await sheetTop(page).locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }).click();
-  await page.waitForTimeout(250);
-  await answer(page, "删除");
-  await page.waitForTimeout(400);
+  assert.equal(await page.locator('.pa-wbe-row[data-uid="0"]').count(), 1, "只点一下不删");
+  assert.equal(await page.inputValue('.pa-sheet [data-w="comment"]'), "雾港（改过）", "只点一下后填的字还在");
+  await hold(page, sheetTop(page).locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }));
   assert.equal(await page.locator('.pa-wbe-row[data-uid="0"]').count(), 0, "确认后删掉");
   assert.equal(await page.locator(".pa-sheet-mask:not(.pa-out)").count(), 0, "删除后编辑窗关掉");
-  ok("世界书条目：点删除后取消不丢字，确认才删");
+  ok("世界书条目：只点删除不丢字，按住才删");
 
   await page.click('.pa-top [data-g="backups"]');
   await page.waitForTimeout(400);
@@ -82,7 +83,7 @@ try {
   await page.evaluate(() => window.__presetAtelier.open("clean"));
   await page.waitForTimeout(400);
   assert.equal(await page.locator('.pa-top [data-g="backups"]').isHidden(), true, "清理页不显示页头备份按钮");
-  await page.click('[data-kind="local"]');
+  await page.click('[data-page=clean] [data-top="local"]'); // 3.0.0 清理页改版：本地备份在顶部分段里
   await page.waitForTimeout(600);
   const bkRow = page.locator('.pa-bkrank-row[data-k="世界书：城市设定"]');
   await bkRow.waitFor();
@@ -93,11 +94,12 @@ try {
   await page.waitForTimeout(250);
   ok("清理 → 本地备份：每行可点，打开这本书的备份");
 
-  await page.click('[data-kind="ext"]');
-  await page.waitForTimeout(600);
-  const sw = await page.evaluate(() => document.querySelector(".pa-clean").scrollWidth);
-  assert.ok(sw <= 390, `扩展数据不撑出屏幕（${sw}px）`);
-  ok("清理 → 扩展数据：没有横向溢出");
+  // 3.0.0 扩展数据并进「总览」：空间占用和可清理项
+  await page.click('[data-page=clean] [data-top="overview"]');
+  await page.waitForTimeout(800);
+  const sw = await page.evaluate(() => document.querySelector("[data-page=clean] .mdl-clean").scrollWidth);
+  assert.ok(sw <= 390, `清理总览不撑出屏幕（${sw}px）`);
+  ok("清理 → 总览：没有横向溢出");
 
   // 正则：编辑窗里点「删除」再取消，窗口还在
   await page.evaluate(() => window.__presetAtelier.open("rx"));
@@ -106,14 +108,13 @@ try {
   await page.waitForTimeout(300);
   const nameBox = sheetTop(page).locator(".pa-sheet-body input").first();
   await nameBox.fill("清除多余内容（改过）");
-  await sheetTop(page).locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }).click();
+  await sheetTop(page).locator(".pa-sheet-actions .pa-btn", { hasText: "删除" }).click(); // 2.15.3 只点一下不删，提示长按
   await page.waitForTimeout(250);
-  await answer(page, "取消");
-  assert.equal(await sheetTop(page).locator(".pa-sheet-body input").first().inputValue(), "清除多余内容（改过）", "取消删除后填的字还在");
+  assert.equal(await sheetTop(page).locator(".pa-sheet-body input").first().inputValue(), "清除多余内容（改过）", "只点一下删除后填的字还在");
   await page.keyboard.press("Escape");
   await page.waitForTimeout(250);
   await answer(page, "放弃"); // 2.12.24 起确认窗是「继续编辑 / 放弃 / 保存」三项
-  ok("正则：点删除后取消不丢字");
+  ok("正则：只点删除不丢字");
   await ctx.close();
 
   // ---------- 宽屏

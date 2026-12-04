@@ -15,7 +15,7 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(URL);
   await page.waitForFunction(() => window.__presetAtelier?.open);
-  await page.addStyleTag({ content: FOREIGN });
+  await (await page.addStyleTag({ content: FOREIGN })).evaluate((e) => { e.id = 'foreign-css'; });
   // 2.7.1 默认配色「素」的输入框本来就是白底，这里用跟随酒馆主题（深色）区分
   await page.evaluate(() => { const st = window.SillyTavern.getContext().extensionSettings; Object.assign(st.presetAtelier || (st.presetAtelier = {}), { theme: "follow", ui271: true }); window.__presetAtelier.open(); });
   await page.click('#pa-root [data-tool=search]');
@@ -27,8 +27,13 @@ try {
   assert.equal(a.margin, '0px', '搜索框下面不多出一截');
   assert.equal(a.mode, 'search'); assert.equal(a.hint, 'search');
   assert.notEqual(await q.evaluate((x) => getComputedStyle(x).backgroundColor), 'rgb(255, 255, 255)', '搜索框底色是配色里的');
-  const wrap = (sel) => page.locator(sel).evaluate((x) => { const s = getComputedStyle(x); return [s.backgroundColor, s.paddingBottom, s.borderTopWidth]; });
-  assert.deepEqual(await wrap('#pa-root [data-page=organize] .pa-findrow'), ['rgba(0, 0, 0, 0)', '0px', '0px'], '外面那层没有外来的底色、下边距');
+  // 外面那层：外来样式开着和关掉时一样（自己的内边距不算外来的）
+  const wrap = (sel) => page.locator(sel).evaluate((x) => {
+    const css = document.getElementById('foreign-css'), read = () => { const s = getComputedStyle(x); return [s.backgroundColor, s.paddingBottom, s.borderTopWidth]; };
+    const on = read(); css.disabled = true; const off = read(); css.disabled = false;
+    return JSON.stringify(on) === JSON.stringify(off) ? [on[0], 'same', on[2]] : [...on, 'foreign:' + JSON.stringify(off)];
+  });
+  assert.deepEqual(await wrap('#pa-root [data-page=organize] .pa-findrow'), ['rgba(0, 0, 0, 0)', 'same', '0px'], '外面那层没有外来的底色、下边距');
   ok('整理页搜索框不受别处按类型、类名、搜索键改的样式影响，键盘照样是搜索键');
 
   // 选预设的列表、选择模型的搜索框（2.13.0 搜索框原位展开盖住工具栏，先收起）
@@ -56,7 +61,7 @@ try {
   await mq.waitFor();
   const m = await look(mq);
   assert.notEqual(m.radius, '0px'); assert.equal(m.margin, '0px');
-  assert.deepEqual(await wrap('.pa-sheet .pa-mfind'), ['rgba(0, 0, 0, 0)', '0px', '0px']);
+  assert.deepEqual(await wrap('.pa-sheet .pa-mfind'), ['rgba(0, 0, 0, 0)', 'same', '0px'], '模型搜索外面那层没有外来的底色、下边距');
   await page.keyboard.press('Escape'); await page.waitForTimeout(250); // 2.12.24 起选择器是贴按钮的浮层，没有 ✕，按 Esc 或点外面关
   ok('选预设、选择模型的搜索框同样不受影响');
 

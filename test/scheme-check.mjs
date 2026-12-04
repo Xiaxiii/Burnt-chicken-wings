@@ -1,6 +1,7 @@
 // 方案：按角色卡分组、点箭头展开；保存时记到当前角色并可绑定本聊天；同一聊天里自动套用只做一次。
 // 用法同 clean-check.mjs
 import { chromium } from "playwright";
+import { hold } from "./hold.mjs";
 import assert from "node:assert";
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -108,8 +109,7 @@ await page.locator(".pa-srow", { hasText: "沈砚·正剧" }).click(); await pag
 assert.match(await page.locator(".pa-scheme-delbar").innerText(), /已选 1 个/);
 await page.locator(".pa-sgroup", { hasText: "林栖" }).locator("[data-a=pickgroup]").check(); await page.waitForTimeout(150);
 assert.match(await page.locator(".pa-scheme-delbar").innerText(), /已选 2 个/);
-await page.click("[data-s=delpicked]"); await page.waitForTimeout(200);
-await page.click(".pa-sheet-actions .pa-btn-danger, .pa-sheet-actions .pa-btn-primary"); await page.waitForTimeout(400);
+await hold(page, "[data-s=delpicked]"); // 2.15.3 长按删除，无确认框
 st = await S();
 assert.equal(st.schemes.length, 0);
 assert.equal(await page.evaluate(() => window.SillyTavern.getContext().chatMetadata.presetAtelierScheme), undefined);
@@ -153,13 +153,15 @@ await editOpen("带API");
 await page.selectOption(`${top} [data-f=api]`, "__none");
 await editSave();
 assert.equal((await S()).schemes.find((x) => x.name === "带API").conn, null);
-// 删除方案：确认框点「取消」时编辑窗还在
+// 删除方案：只点一下提示长按、编辑窗还在；按住才删除
 await editOpen("带API");
 await page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "删除方案" }).click(); await page.waitForTimeout(250);
-await page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "取消" }).last().click(); await page.waitForTimeout(250);
-assert.match(await page.locator(`${top} .pa-sheet-head`).last().innerText(), /编辑方案/, "取消删除后编辑窗还在");
-await closeSheet(); await page.waitForTimeout(300);
-ok("编辑方案：只保存不动 API；改人设；API 可改回不记录；删除可取消");
+assert.match(await page.locator(`${top} .pa-sheet-head`).last().innerText(), /编辑方案/, "只点一下时编辑窗还在");
+assert.ok((await S()).schemes.some((x) => x.name === "带API"));
+await hold(page, page.locator(`${top} .pa-sheet-actions .pa-btn`, { hasText: "删除方案" }));
+assert.ok(!(await S()).schemes.some((x) => x.name === "带API"), "按住删除方案");
+assert.equal(await page.locator(top).count(), 0);
+ok("编辑方案：只保存不动 API；改人设；API 可改回不记录；长按才删除");
 
 assert.deepEqual(errs, []);
 console.log("方案检查全部通过");

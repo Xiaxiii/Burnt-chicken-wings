@@ -4,6 +4,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { hold } from './hold.mjs';
 import { choose, chooseDstType } from './choose.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -157,8 +158,9 @@ try {
       const { displayIndex: oldDisplay, ...oldRest } = old, { displayIndex: newDisplay, ...newRest } = after.entries[key];
       equal(newRest, oldRest, '原世界书正文、开关及触发设置不变，仅插入位置序号顺延');
     }
-    await page.click('[data-st=wbundo]');
-    await page.locator('.pa-sheet .pa-btn-danger').click();
+    // 「已缝进」提示停在底部、盖着「撤销」，等它消失再按住
+    await page.waitForFunction(() => !document.querySelector('#pa-root .pa-toast'), null, { timeout: 8000 });
+    await hold(page, '[data-st=wbundo]'); // 2.15.3 长按撤销，无确认框
     await page.waitForFunction(() => Object.values(window.__wiStore['示例世界书'].entries).length === 2);
     equal(await page.evaluate(() => window.__wiStore['示例世界书']), before, '世界书撤销恢复原始条目和排列');
     equal(await saved(page), target, '世界书缝合不改变预设目标');

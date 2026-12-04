@@ -196,6 +196,16 @@ function mountCleanup(sec) {
               <button type="button" class="mdl-btn-inline" data-mc-act="check-world" data-mc="world-btn">检查</button>
             </span>
           </div>
+          <div class="mdl-row">
+            <span class="mdl-row-lead">
+              <span class="mdl-row-name">扩展数据</span>
+              <span class="mdl-row-sub" data-mc="ext-cnt">0 项</span>
+            </span>
+            <span class="mdl-row-right">
+              <span class="mdl-row-note">查找卸载残留</span>
+              <button type="button" class="mdl-btn-inline" data-mc-act="view-ext">检查</button>
+            </span>
+          </div>
         </div>
       </section>
 
@@ -253,6 +263,7 @@ function mountCleanup(sec) {
     worldNote: q("world-note"),
     worldOk: q("world-ok"),
     worldBtn: q("world-btn"),
+    extCnt: q("ext-cnt"),
     detPresets: q("det-presets"),
     allPresetCnt: q("all-preset-cnt"),
     sortBtn: q("sort-btn"),
@@ -434,6 +445,7 @@ function mountCleanup(sec) {
     dom.szPreset.textContent = mdlFmtSize(presetBytes);
     dom.pctPreset.textContent = `${pcts[0]}%`;
     dom.cntExt.textContent = `${st.extCount} 项`;
+    dom.extCnt.textContent = `${st.extCount} 项`;
     dom.szExt.textContent = mdlFmtSize(st.extBytes);
     dom.pctExt.textContent = `${pcts[1]}%`;
 
@@ -731,6 +743,8 @@ function mountCleanup(sec) {
       readQuickMetrics();
       paintOverview();
       paintCleanablesList();
+      // 3.0.8 在「最近删除」里恢复过预设，回到总览要重新扫描，否则列表还是旧的
+      scanPresetsAsync();
       return;
     }
     if (top === "local") return mountLocalSub();
@@ -791,6 +805,8 @@ function mountCleanup(sec) {
       openKindSheet("char", "角色卡同名检查");
     } else if (act === "check-world") {
       checkWorldbooksInline();
+    } else if (act === "view-ext") {
+      openKindSheet("ext", "扩展数据");
     } else if (act === "view-world") {
       openKindSheet("world", "世界书检查");
     } else if (act === "view-arch") {

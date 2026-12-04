@@ -76,7 +76,7 @@ const firstToggle = ".pa-list .pa-loose .pa-row .pa-switch, .pa-list .pa-group .
 // ---- 3) 备份失败：不写入，由用户选择
 {
   const ctx = await browser.newContext({ viewport: { width: 1024, height: 900 }, acceptDownloads: true });
-  const breakIdb = () => { const real = indexedDB.open.bind(indexedDB); indexedDB.open = (name, v) => { if (name === "presetAtelier") throw new Error("存储已满"); return real(name, v); }; };
+  const breakIdb = () => { const real = indexedDB.open.bind(indexedDB); indexedDB.open = (name, v) => { if (name === "preset-atelier") throw new Error("存储已满"); return real(name, v); }; };
   const { page } = await boot(ctx, breakIdb);
   await page.evaluate(() => window.__presetAtelier.open("organize"));
   await page.waitForTimeout(400);
@@ -97,7 +97,7 @@ const firstToggle = ".pa-list .pa-loose .pa-row .pa-switch, .pa-list .pa-group .
 // ---- 3b) 2.4.2 关闭自动备份：不碰备份库，直接保存
 {
   const ctx = await browser.newContext({ viewport: { width: 1024, height: 900 } });
-  const breakIdb = () => { const real = indexedDB.open.bind(indexedDB); indexedDB.open = (name, v) => { if (name === "presetAtelier") throw new Error("存储已满"); return real(name, v); }; };
+  const breakIdb = () => { const real = indexedDB.open.bind(indexedDB); indexedDB.open = (name, v) => { if (name === "preset-atelier") throw new Error("存储已满"); return real(name, v); }; };
   const { page, errs } = await boot(ctx, breakIdb);
   await page.evaluate(() => { const c = window.SillyTavern.getContext(); c.extensionSettings.presetAtelier = { ...(c.extensionSettings.presetAtelier || {}), autoBackup: false }; window.__presetAtelier.open("organize"); });
   await page.waitForTimeout(400);
@@ -187,7 +187,10 @@ const firstToggle = ".pa-list .pa-loose .pa-row .pa-switch, .pa-list .pa-group .
   await page.fill(".pa-sheet [data-f=url]", "https://try.example/v1");
   await page.fill(".pa-sheet [data-f=key]", "sk-try-123456789");
   await page.click(".pa-sheet [data-f=fetch]"); await page.waitForTimeout(600);
-  await page.keyboard.press("Escape"); await page.waitForTimeout(250); // 关掉模型选择
+  // 3.0.0 起获取后不自动弹出模型选择，点「模型」框打开
+  await page.click(".pa-sheet [data-f=modelbtn]"); await page.waitForTimeout(400);
+  assert.equal(await page.$$eval(".pa-sheet-mask", (x) => x.length), 2, "模型选择叠在站点编辑上");
+  await page.keyboard.press("Escape"); await page.waitForTimeout(400); // 关掉模型选择
   assert.equal(await page.$$eval(".pa-sheet-mask", (x) => x.length), 1, "Esc 只关了模型选择，站点编辑还在");
   await page.click(".pa-sheet-actions >> text=取消"); await page.waitForTimeout(400);
   assert.equal(await state(), "old*,id1", "取消后刚存的密钥被删掉，仍用原来的");
