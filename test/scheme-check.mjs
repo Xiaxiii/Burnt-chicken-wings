@@ -141,7 +141,7 @@ ok("保存方案时 API 默认不记录，可选当前连接，下次沿用");
 
 await page.evaluate(() => { window.__mock.live.custom_model = "other-model"; });
 await editOpen("带API");
-assert.match(await page.locator(`${top} .pa-sync`).innerText(), /API[\s\S]*other-model/, "顶部列出和现在不同的 API");
+assert.match(await page.locator(`${top} .pa-sync`).innerText(), /API不同/, "顶部摘要写出 API 和现在不同");
 await editSave();
 assert.equal((await S()).schemes.find((x) => x.name === "带API").conn.model, "claude-x", "只保存不改 API");
 assert.equal((await S()).schemes.find((x) => x.name === "带API").persona, null);

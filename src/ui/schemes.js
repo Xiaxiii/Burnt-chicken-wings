@@ -455,7 +455,7 @@ function mountSchemes(page, { after } = {}) {
     toast(`已保存方案「${s.name}」${r.bind ? "。进入这个聊天时将自动切换到它" : ""}`, "success");
     render();
   }
-  // 2.12.17 ✏️ 编辑方案：一个窗口里改名称、归属角色、人设、API 和模型、自动套用、条目开关的范围，可用现在的状态刷新；保存一次就关。
+  // 2.12.17 ✏️ 编辑方案：一个窗口里改名称、归属角色、人设、API 和模型、自动套用、条目开关的范围，可用现在的状态覆盖；保存一次就关。
   // 左下角「删除方案」在关窗前确认
   async function editMenu(s) {
     let d = null;
@@ -469,8 +469,7 @@ function mountSchemes(page, { after } = {}) {
     const chat = hasChat();
     const ckNow = chat ? currentCharKey() : null;
     const bindNow = chat && chatMeta()[META_KEY] === s.id ? "chat" : ckNow && settings().schemeCharBind?.[ckNow] === s.id ? "char" : "none";
-    // 3.0.6 顶部「和现在不一样」：只列出方案和酒馆现在不同的几项，点「用现在的覆盖」一次更新并保存（以前藏在表单最底下的勾选框）。
-    // 条目开关总是跟着更新；人设、API 只在方案记了、又和现在不同时列出，默认勾上，可去掉（没记的在下面的下拉框里选）
+    // 3.0.7 顶部常驻单行「用现在的状态覆盖」：读得到预设就显示，副标题写有几处不同；点按钮另开确认窗选人设、API，确认后保存并关窗
     const now = d ? schemeStates(d, s) : null;
     // 和行上的「开关一致」同一个算法：只比方案记了的条目和分组
     const flips = now ? Object.entries(s.states || {}).filter(([k, on]) => k in now.states && now.states[k] !== on).length
@@ -480,56 +479,93 @@ function mountSchemes(page, { after } = {}) {
     const nowConn = liveConn();
     const personaDiff = !!s.persona && !!nowPersona && nowPersona !== s.persona;
     const apiDiff = !!cur && !!nowConn && connLabel(nowConn) !== connLabel(cur);
-    const syncRow = (key, label, from, to, on) => `<label class="pa-sync-row"><input type="checkbox" data-sync="${key}"${on ? " checked" : ""}><span class="pa-sync-k">${label}</span><span class="pa-sync-v"><span class="pa-sync-from">${esc(from)}</span><span class="pa-sync-to">→ ${esc(to)}</span></span></label>`;
-    const syncHtml = d && (flips || personaDiff || apiDiff) ? `<section class="pa-sync" aria-label="和现在不一样">
-        <div class="pa-sync-head"><b>和现在不一样</b><button type="button" class="pa-btn pa-btn-s pa-sync-go" data-f="sync">用现在的覆盖</button></div>
-        ${flips ? `<div class="pa-sync-row pa-sync-fixed"><span class="pa-sync-k">条目开关</span><span class="pa-sync-v">${flips} 处不同</span></div>` : ""}
-        ${personaDiff ? syncRow("persona", "人设", s.personaName || s.persona, nowPersonaName, true) : ""}
-        ${apiDiff ? syncRow("api", "API", connLabel(cur), connLabel(nowConn), true) : ""}
+    const extraDiffs = [personaDiff ? "人设" : "", apiDiff ? "API" : ""].filter(Boolean).join("、");
+    const diffParts = [flips ? `条目开关 ${flips} 处不同` : "", extraDiffs ? `${extraDiffs}不同` : ""].filter(Boolean);
+    const syncSub = diffParts.length ? diffParts.join(" · ") : "更新现在的条目开关，人设和 API 可选";
+    const syncHtml = d ? `<section class="pa-sync${diffParts.length ? " is-diff" : ""}" aria-label="用现在的状态覆盖">
+        <div class="pa-sync-info"><b>用现在的状态覆盖</b><small>${esc(syncSub)}</small></div>
+        <button type="button" class="pa-btn pa-btn-s pa-sync-go" data-f="sync">用现在的覆盖</button>
       </section>` : "";
+    const scopeText = (sc) => sc === "all" ? "全部条目" : sc.length ? `已选 ${sc.length} 个分组` : "未选分组";
     const body = el(`<div class="pa-form pa-scheme-edit">${syncHtml}
         <label class="pa-field"><span>名称</span><input class="pa-input" data-f="name" value="${esc(s.name)}" autocomplete="off"></label>
         <label class="pa-field"><span>归属角色</span><select class="pa-select" data-f="char"><option value="">未分角色</option>${chars.map((x) => `<option value="${esc(x.avatar)}"${x.avatar === ck0 ? " selected" : ""}>${esc(x.name)}</option>`).join("")}${ck0 && !chars.some((x) => x.avatar === ck0) ? `<option value="${esc(ck0)}" selected>${esc(charNameOf(ck0))}</option>` : ""}</select></label>
         <div class="pa-pp-slot"></div><div class="pa-cp-slot"></div>
         ${chat ? `<label class="pa-field"><span>自动套用</span><select class="pa-select" data-f="bind"><option value="none"${bindNow === "none" ? " selected" : ""}>不自动套用（点「切换」时才换）</option><option value="chat"${bindNow === "chat" ? " selected" : ""}>进入这个聊天时</option>${ckNow ? `<option value="char"${bindNow === "char" ? " selected" : ""}>进入「${esc(currentCharName())}」的任何聊天时</option>` : ""}</select></label>` : '<p class="pa-hint">打开聊天后可设置自动套用。</p>'}
-        <fieldset class="pa-scope-set"><legend>条目开关的范围</legend>
-          <label class="pa-inline-check"><input type="radio" name="pa-scope3" value="groups" ${s.scope !== "all" ? "checked" : ""} ${gs.length ? "" : "disabled"}> 只保存勾选的分组</label>
-          <div class="pa-groups-pick">${gs.map((g) => `<label class="pa-inline-check"><input type="checkbox" data-g="${esc(g.id)}" ${s.scope !== "all" && s.scope.includes(g.id) ? "checked" : ""}> ${esc(g.name)}</label>`).join("")}</div>
-          <label class="pa-inline-check"><input type="radio" name="pa-scope3" value="all" ${s.scope === "all" ? "checked" : ""}> 全部条目</label>
-        </fieldset>
+        <details class="pa-tip pa-tip-fold pa-scope-fold"><summary><span>条目开关的范围</span><b class="pa-save-scope">${esc(scopeText(s.scope))}</b></summary><div class="pa-tip-body">
+          <label class="pa-inline-check"><input type="radio" name="pa-scope3" value="all" ${s.scope === "all" ? "checked" : ""}> 全部条目（整个预设每条的开关都按方案恢复）</label>
+          <label class="pa-inline-check"><input type="radio" name="pa-scope3" value="groups" ${s.scope !== "all" ? "checked" : ""} ${gs.length ? "" : "disabled"}> 只保存勾选的分组（其他条目不受影响）</label>
+          <div class="pa-groups-pick"${s.scope === "all" ? " hidden" : ""}>${gs.map((g) => `<label class="pa-inline-check"><input type="checkbox" data-g="${esc(g.id)}" ${s.scope !== "all" && s.scope.includes(g.id) ? "checked" : ""}> ${esc(g.name)}</label>`).join("") || '<p class="pa-hint">此预设没有分组</p>'}</div>
+        </div></details>
         ${d ? "" : `<p class="pa-warn">读不到预设「${esc(s.preset)}」，范围和开关不能改。</p>`}
       </div>`);
     body.querySelector(".pa-pp-slot").replaceWith(pp.el);
     body.querySelector(".pa-cp-slot").replaceWith(cp.el);
-    if (!d) body.querySelectorAll(".pa-scope-set input").forEach((x) => { x.disabled = true; });
-    // 什么都不会变（条目开关一样、人设和 API 都没勾）时按钮不能点
-    const syncBtn = body.querySelector("[data-f=sync]");
-    const syncPaint = () => { if (syncBtn) syncBtn.disabled = !flips && !body.querySelector("[data-sync]:checked"); };
-    body.addEventListener("change", (e) => { if (e.target.matches("[data-sync]")) syncPaint(); });
-    syncPaint();
-    // 「用现在的覆盖」走「保存」同一条路：表单里别的改动一起存下，校验也照常
-    syncBtn?.addEventListener("click", () => {
-      syncBtn.dataset.go = "1";
-      syncBtn.closest(".pa-sheet")?.querySelector(".pa-sheet-actions .pa-btn-primary")?.click();
-      setTimeout(() => { delete syncBtn.dataset.go; }, 0);
-    });
+    if (!d) body.querySelectorAll(".pa-scope-fold input").forEach((x) => { x.disabled = true; });
     const readScope = (w) => w.querySelector("input[name=pa-scope3]:checked")?.value === "all" ? "all" : [...w.querySelectorAll("[data-g]:checked")].map((x) => x.dataset.g);
+    body.addEventListener("change", (e) => {
+      if (!e.target.matches("input[name=pa-scope3], [data-g]")) return;
+      const sc = readScope(body);
+      body.querySelector(".pa-groups-pick").hidden = sc === "all";
+      body.querySelector(".pa-save-scope").textContent = scopeText(sc);
+    });
+    // 确认窗：条目开关总是更新；人设方案记了才默认勾，API 默认不勾
+    const fromTo = (from, to, same) => same
+      ? `<span class="pa-sync-to">${esc(to)}（一致）</span>`
+      : `${from ? `<span class="pa-sync-from">${esc(from)}</span>` : "<span>未记录</span>"} <span class="pa-sync-to">→ ${esc(to)}</span>`;
+    const openOverwriteSheet = (sc) => {
+      const nm = body.querySelector("[data-f=name]").value.trim() || s.name;
+      const sBody = el(`<div class="pa-form pa-sync-sheet">
+          <p class="pa-p">用「<b>${esc(s.preset)}</b>」现在的状态覆盖「<b>${esc(nm)}</b>」？</p>
+          <div class="pa-sync-list">
+            <div class="pa-sync-item pa-sync-fixed">
+              <span class="pa-sync-chk" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.5l4.5-5"/></svg></span>
+              <div class="pa-sync-main"><b>条目开关（${esc(scopeText(sc))}）</b><small>${flips ? `有 ${flips} 处不同，按现在的状态更新` : "和现在一致，按现在的状态刷新"}</small></div>
+            </div>
+            ${nowPersona ? `<label class="pa-sync-item"><input type="checkbox" data-sync="persona"${s.persona ? " checked" : ""}>
+              <div class="pa-sync-main"><b>人设也换成当前人设</b><small>${fromTo(s.persona && (s.personaName || s.persona), nowPersonaName, s.persona === nowPersona)}</small></div>
+            </label>` : ""}
+            ${nowConn ? `<label class="pa-sync-item"><input type="checkbox" data-sync="api">
+              <div class="pa-sync-main"><b>API 也换成当前连接</b><small>${fromTo(cur && connLabel(cur), connLabel(nowConn), !!cur && !apiDiff)}</small></div>
+            </label>` : ""}
+          </div>
+        </div>`);
+      return sheet({
+        place: "center", title: "用现在的状态覆盖", body: sBody,
+        actions: [
+          { label: "取消", value: null },
+          { label: "覆盖", kind: "primary", value: (w) => ({ persona: !!w.querySelector("[data-sync=persona]")?.checked, api: !!w.querySelector("[data-sync=api]")?.checked }) }
+        ]
+      });
+    };
+    // 确认后走「保存」同一条路：表单里别的改动一起存下，校验照常
+    let syncPicked = null;
+    const syncBtn = body.querySelector("[data-f=sync]");
+    syncBtn?.addEventListener("click", async () => {
+      const sc = readScope(body);
+      if (Array.isArray(sc) && !sc.length) return toast("请至少勾选一个分组，或选择全部条目", "warning");
+      const picked = await openOverwriteSheet(sc);
+      if (!picked) return;
+      syncPicked = picked;
+      syncBtn.closest(".pa-sheet")?.querySelector(".pa-sheet-actions .pa-btn-primary")?.click();
+    });
     const r = await sheet({
       title: "编辑方案", body, noFocus: true, guardDirty: true,
       actions: [
         { label: "删除方案", kind: "danger-soft", value: "del", holdDelete: true },
         { label: "取消", value: null },
         { label: "保存", kind: "primary", validate: (w) => {
-          if (!w.querySelector("[data-f=name]").value.trim()) { toast("请填写方案名称"); return false; }
           const sc = readScope(w);
-          if (d && Array.isArray(sc) && !sc.length) { toast("请至少勾选一个分组，或选择全部条目", "warning"); return false; }
+          const bad = !w.querySelector("[data-f=name]").value.trim() ? "请填写方案名称" : d && Array.isArray(sc) && !sc.length ? "请至少勾选一个分组，或选择全部条目" : "";
+          // 没存成就不算覆盖：之后直接点「保存」不带上这次的选择
+          if (bad) { syncPicked = null; toast(bad, "warning"); return false; }
           return true;
         }, value: (w) => ({
           name: w.querySelector("[data-f=name]").value.trim(),
           char: w.querySelector("[data-f=char]").value,
           bind: w.querySelector("[data-f=bind]")?.value || null,
           scope: readScope(w),
-          sync: w.querySelector("[data-f=sync]")?.dataset.go ? { persona: !!w.querySelector("[data-sync=persona]")?.checked, api: !!w.querySelector("[data-sync=api]")?.checked } : null,
+          sync: syncPicked,
           conn: cp.read(),
           ...pp.read()
         }) }
