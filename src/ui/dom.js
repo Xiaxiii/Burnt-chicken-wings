@@ -1281,7 +1281,9 @@ function accIn(node, ms = 220) {
   const fromH = interrupting ? node.offsetHeight : 1;
   const fromO = interrupting ? (parseFloat(getComputedStyle(node).opacity) || 0.35) : 0.35;
   node._accAnim?.cancel();
-  const h = node.scrollHeight;
+  // 3.0.9 量排版高度，不量 scrollHeight：开关、小按钮的触控热区（绝对定位的伪元素）伸出底边会把 scrollHeight 撑高，
+  // 展开到最后会缩回一截、跳一下
+  const h = node.offsetHeight || node.scrollHeight;
   if (!h) return Promise.resolve();
   node.style.overflow = "hidden";
   const a = node.animate([{ height: fromH + "px", opacity: fromO }, { height: h + "px", opacity: 1 }], { duration: ms, easing: EASE_ACC });

@@ -66,17 +66,19 @@ await page.evaluate(() => window.__presetAtelier.open("clean"));
 await page.waitForSelector(`${C} [data-mc-pick]`);
 await page.waitForTimeout(300);
 
-// 可清理项：旧版本 + 完全相同的一份；当前预设、最新版、保留的那份不列；默认全选
+// 可清理项：旧版本 + 完全相同的一份；当前预设、最新版、保留的那份不列；默认全选，方案在用的除外（3.0.9）
 const items = await page.$$eval(`${C} [data-mc="clean-list"] .mdl-check-row`, (xs) => xs.map((x) => ({ name: x.querySelector(".mdl-row-name").textContent, sub: x.querySelector(".mdl-row-sub").textContent, on: x.querySelector("input").checked })));
 console.log(items.map((x) => `${x.name} | ${x.sub}`).join("\n"));
 assert.deepEqual(items.map((x) => x.name).sort(), ["【众生相】Claude-Lite-v1.7", "双人成行 V6.0(1)"].sort());
-assert.match(items.find((x) => x.name.startsWith("【众生相】")).sub, /^有新版「/);
+assert.match(items.find((x) => x.name.startsWith("【众生相】")).sub, /^方案「旧文风」在用 · 有新版「/, "方案用着的预设写明谁在用");
 assert.equal(items.find((x) => x.name === "双人成行 V6.0(1)").sub, "与「双人成行 V6.0」完全相同");
-assert.ok(items.every((x) => x.on), "默认全选");
+assert.deepEqual(items.map((x) => [x.name, x.on]).sort(), [["【众生相】Claude-Lite-v1.7", false], ["双人成行 V6.0(1)", true]].sort(), "默认勾选没人用的，方案在用的不勾");
 assert.match(await page.locator(`${C} [data-mc="headline"]`).innerText(), /^发现 2 项可清理内容，预计释放 /);
-assert.match(await page.locator(`${C} [data-mc="clean-btn"]`).innerText(), /^清理所选 2 项（/);
+assert.match(await page.locator(`${C} [data-mc="clean-btn"]`).innerText(), /^清理所选 1 项（/);
 await page.screenshot({ path: S + "c-1-suggest.png" });
-// 全不选 → 按钮提示先勾选；点了也不删
+// 全选连在用的也勾上；再点全不选 → 按钮提示先勾选；点了也不删
+await page.click(`${C} [data-mc-act="toggle-all"]`);
+assert.match(await page.locator(`${C} [data-mc="clean-btn"]`).innerText(), /^清理所选 2 项（/);
 await page.click(`${C} [data-mc-act="toggle-all"]`);
 assert.equal(await page.locator(`${C} [data-mc-act="toggle-all"]`).innerText(), "全选");
 assert.equal(await page.locator(`${C} [data-mc="clean-btn"]`).innerText(), "请先勾选清理项");
@@ -97,7 +99,7 @@ assert.match(await page.locator(`${C} [data-top="trash"]`).innerText(), /最近�
 assert.match(await page.locator(`${C} [data-mc="sub"]`).innerText(), /^已清理 1 项，释放 /);
 assert.deepEqual(await page.$$eval(`${C} [data-mc="clean-list"] .mdl-row-name`, (xs) => xs.map((x) => x.textContent)), ["【众生相】Claude-Lite-v1.7"], "清理后列表重新扫描");
 await page.screenshot({ path: S + "c-2-cleaned.png" });
-ok("总览：列出可清理预设，默认全选；按勾选清理，进「最近删除」");
+ok("总览：列出可清理预设，默认勾选没人用的；按勾选清理，进「最近删除」");
 
 // 最近删除：恢复
 await page.click(`${C} [data-top="trash"]`); await page.waitForTimeout(300);

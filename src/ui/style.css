@@ -7555,8 +7555,11 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 /* 2.14.2 卡顿：毛玻璃只留在看得出效果的地方
    - 随列表滚动的卡片背后只是静止的水彩底色，模糊前后看不出区别，滚动时却每张卡每帧都要重算
    - 居中弹窗、底部抽屉在遮罩里：遮罩带透明度动画，弹窗的毛玻璃只取得到遮罩自己的底色，看不出效果；
-     看到的磨砂来自遮罩的模糊，保留遮罩 */
+     看到的磨砂来自遮罩的模糊，保留遮罩
+   3.0.9 弹窗里的卡片同理，背后是弹窗自己的底色。弹窗挂在 .pa-scroll 外面，上一条管不到：缝合正则一窗几十张卡各自模糊，
+     手机显存不够，弹窗底色和大半内容画不出来，透出底下的缝合页，只有手指划过的几条显示出来 */
 #pa-root#pa-root .pa-scroll :is(.pa-card, .pa-cot-sum, .pa-crow, .pa-setcard, .pa-sgroup, .pa-sum, .pa-site, .pa-rxg, .pa-aux-fn, .pa-aux-ch, .pa-var-card, .pa-cot-card, .pa-bk-panel, .pa-dst-status, .pa-plan-opts):not(.pa-delpill),
+#pa-root#pa-root .pa-sheet :is(.pa-card, .pa-cot-sum, .pa-crow, .pa-setcard, .pa-sgroup, .pa-sum, .pa-site, .pa-rxg, .pa-aux-fn, .pa-aux-ch, .pa-var-card, .pa-cot-card, .pa-bk-panel, .pa-dst-status, .pa-plan-opts, .pa-bk-set, .pa-scheme, .pa-look-sec, .pa-health-card, .pa-trash-card):not(.pa-delpill),
 #pa-root#pa-root .pa-sheet-mask:not(.pa-mask-pop) .pa-sheet {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
@@ -10532,6 +10535,10 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 }
 @media (max-width: 999px) {
   #pa-root#pa-root.pa-kb-open .pa-tabs {
+    display: none !important;
+  }
+  /* 3.0.9 多选、删除、新建时底栏让位：底栏的 display: flex !important 压过了原来的让位规则，底栏盖住多选栏、删除栏和新建胶囊 */
+  #pa-root#pa-root:is(.pa-acting, .pa-selecting) .pa-tabs {
     display: none !important;
   }
   #pa-root#pa-root.pa-kb-open .pa-scroll,
