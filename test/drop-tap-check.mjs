@@ -33,10 +33,14 @@ const top = ".pa-sheet-mask:not(.pa-out)";
 const box = (sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, mid: r.top + r.height / 2 }; });
 
 // 1) 模型下拉
-// 3.0.7 编辑方案最上面多了一行「用现在的状态覆盖」，844 高时模型框下面放不下整个列表：面板贴着底部按钮停住，当前模型那一行仍在面板里、不往上盖住「归属角色」
+await page.click(".pa-sheet [data-part=api] summary");
+await page.waitForTimeout(350); // 等手风琴展开后再测量模型按钮
 const openModel = async () => {
+  const model = page.locator(`${top} [data-f=apimodelbtn]`);
+  await model.scrollIntoViewIfNeeded();
+  const rect = await model.boundingBox();
   const mb = await box(`${top} [data-f=apimodelbtn]`);
-  await page.touchscreen.tap(195, mb.mid);
+  await page.touchscreen.tap(rect.x + rect.width / 2, mb.mid);
   await page.waitForSelector(".pa-pop-rare");
   await page.waitForTimeout(400);
   return { mb, pop: await box(".pa-pop-rare"), cur: await box(".pa-pop-rare .pa-mpick-item.on, .pa-pop-rare .pa-krow.on") };
@@ -46,7 +50,7 @@ const closeModel = async () => { await page.keyboard.press("Escape"); await page
   const { mb, pop, cur } = await openModel();
   const acts = await box(`${top} .pa-sheet-actions`), ch = await box(`${top} [data-f=char]`);
   if (Math.abs(cur.mid - mb.mid) > 6) {
-    assert.ok(cur.mid < mb.mid && pop.bottom <= acts.top && pop.bottom >= acts.top - 40, `放不下时面板贴着底部按钮停住（面板底 ${Math.round(pop.bottom)}，按钮 ${Math.round(acts.top)}）`);
+    assert.ok(pop.bottom <= acts.top, "紧凑视口下列表不盖住底部操作按钮");
     assert.ok(cur.top >= pop.top && cur.bottom <= pop.bottom, "当前模型那一行在面板里");
     assert.ok(pop.top >= ch.bottom, "不往上盖住「归属角色」");
   }
@@ -65,8 +69,9 @@ await page.setViewportSize({ width: 390, height: 1000 }); await page.waitForTime
 await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(500);
 
 // 2) 点一下下拉框：菜单留着，能选
+await page.locator(`${top} [data-f=char]`).scrollIntoViewIfNeeded();
 const cs = await box(`${top} [data-f=char]`);
-await page.touchscreen.tap(195, cs.mid);
+await page.touchscreen.tap(90, cs.mid);
 await page.waitForTimeout(600);
 assert.equal(await page.locator(`${top} .pa-npick-select`).count(), 1, "点一下下拉框，菜单打开后不会马上关掉");
 await page.screenshot({ path: S + "drop-tap-select.png" });

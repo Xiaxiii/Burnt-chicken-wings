@@ -766,3 +766,4 @@ require("./performance-list.cjs");
 require("./regex-core.cjs");
 require("./regex-host.cjs");
 require("./compat-floor.cjs");
+require("./batch-rename-core.cjs");

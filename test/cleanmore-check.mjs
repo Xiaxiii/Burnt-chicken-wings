@@ -134,6 +134,13 @@ await page.evaluate(() => { const s = globalThis.__wiStore; s["示例世界书-�
 await page.evaluate(async () => { const m = await import("/test/site/scripts/world-info.js"); m.world_names.push("示例世界书-副本", "空的", "Alice's Lorebook", "Julian's Lorebook", "旧卡世界书", "姜泰温世界书", "附加残留", "附加在用"); });
 await page.click('[data-page=clean] [data-mc-act="rescan"]'); await page.waitForTimeout(300);
 // 总览里的「检查」只查重复和空书，有问题时换成「查看」
+await page.evaluate(async () => {
+  const wi = await import("/test/site/scripts/world-info.js");
+  const book = "Rose's Lorebook";
+  wi.world_names.push(book);
+  globalThis.__wiStore[book] = { entries: { 1: { uid: 1, comment: "Rose", content: "玫瑰", key: ["Rose"] } } };
+  window.SillyTavern.getContext().extensionSettings.presetAtelier.schemes.push({ id: "keep", name: "保留", preset: window.__mock.names[0], world: { char: { extra: [book] } } });
+});
 await row("世界书").locator('[data-mc-act="check-world"]').click();
 await page.waitForFunction(() => document.querySelector('[data-page=clean] [data-mc="world-btn"]')?.textContent === "查看", null, { timeout: 10000 });
 assert.match(await row("世界书").innerText(), /1 本重复、\d 本空书/);
@@ -144,6 +151,8 @@ await page.waitForFunction(() => [...document.querySelectorAll(".mdl-kind-sheet"
 txt = await kind();
 assert.match(txt, /条目完全相同（1 组）/); assert.match(txt, /全局启用/); assert.match(txt, /没有条目的世界书（\d）/);
 assert.match(txt, /已删除角色卡留下的（3）/);
+assert.match(txt, /方案「保留」/);
+assert.equal(await page.locator(`${top} input[data-k="Rose's Lorebook"]`).isChecked(), false);
 const leftNames = await page.$$eval(`${top} .pa-ck-left input[data-k]`, (xs) => xs.map((x) => x.dataset.k).sort());
 assert.deepEqual(leftNames, ["Alice's Lorebook", "旧卡世界书", "附加残留"].sort(), "现有角色的、附加在现有角色上的不算");
 assert.match(await page.$eval(`${top} .pa-ck-left`, (x) => x.innerText), /原角色「Alice」/);

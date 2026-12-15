@@ -1,5 +1,3 @@
-// 3.0.7 编辑方案顶部常驻单行「用现在的状态覆盖」：副标题写有几处不同；点「用现在的覆盖」另开确认窗，
-// 条目开关总是更新，人设方案记了才默认勾，API 默认不勾；确认后保存并关窗。「条目开关的范围」默认折叠
 import { chromium } from "playwright";
 import assert from "node:assert";
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
@@ -27,76 +25,58 @@ await page.evaluate(() => {
 });
 await page.waitForTimeout(600);
 const top = ".pa-sheet-mask:not(.pa-out)";
-const last = `${top} >> nth=-1`;
 const S = (id) => page.evaluate((id) => window.SillyTavern.getContext().extensionSettings.presetAtelier.schemes.find((x) => x.id === id), id);
 const open = async (n) => { await page.locator(".pa-srow", { hasText: n }).locator("[data-a=edit]").click(); await page.waitForTimeout(500); };
-const card = () => page.locator(`${top} .pa-sync`);
-const confirm = () => page.locator(last).locator(".pa-sync-sheet");
 
-// 1) 全不同：副标题写几处不同；确认窗列出人设、API 新旧；人设默认勾、API 默认不勾
+const card = () => page.locator(`${top} .pa-sl-refresh`);
+const fold = (part) => page.locator(`${top} [data-part="${part}"]`);
+const refresh = async () => {
+  await card().getByRole("button", { name: "用现在的覆盖" }).click();
+  await page.locator(top).waitFor({ state: "hidden" });
+};
+
+// 覆盖入口在表单顶部，各项默认收起。取消编辑时不写入。
 await open("全不同");
-assert.match(await card().innerText(), /条目开关 3 处不同 · 人设、API不同/);
-assert.ok(await card().evaluate((x) => x.classList.contains("is-diff")));
-const box = await card().boundingBox(), name = await page.locator(`${top} [data-f=name]`).boundingBox();
-assert.ok(box.y < name.y, "在表单最上面");
-assert.equal(await page.locator(`${top} .pa-scope-fold`).evaluate((x) => x.open), false, "范围默认折叠");
-assert.match(await page.locator(`${top} .pa-save-scope`).innerText(), /全部条目/);
-await page.click(`${top} [data-f=sync]`); await page.waitForTimeout(400);
-const ct = await confirm().innerText();
-assert.match(ct, /条目开关（全部条目）[\s\S]*有 3 处不同/);
-assert.match(ct, /旧人设[\s\S]*→ 我/);
-assert.match(ct, /vertex逆[\s\S]*→ example\.com · claude-x/);
-assert.equal(await confirm().locator("[data-sync=persona]").isChecked(), true, "记了人设默认勾");
-assert.equal(await confirm().locator("[data-sync=api]").isChecked(), false, "API 默认不勾");
-// 取消：编辑窗还在，什么都没改
-await page.locator(last).locator(".pa-sheet-actions .pa-btn", { hasText: "取消" }).click(); await page.waitForTimeout(400);
-assert.equal(await page.locator(top).count(), 1, "取消确认后编辑窗还在");
+assert.ok((await card().boundingBox()).y < (await page.locator(`${top} [data-f=name]`).boundingBox()).y);
+assert.equal(await fold("prompts").evaluate(x => x.open), false);
+assert.match(await fold("prompts").locator("summary").innerText(), /全部条目/);
+await page.keyboard.press("Escape");
+await page.locator(top).waitFor({ state: "hidden" });
 assert.equal((await S("a")).persona, "old.png");
-// 勾上 API 后覆盖：保存并关窗
-await page.click(`${top} [data-f=sync]`); await page.waitForTimeout(400);
-await confirm().locator("[data-sync=api]").check();
-await page.locator(last).locator(".pa-sheet-actions .pa-btn-primary").click(); await page.waitForTimeout(600);
-assert.equal(await page.locator(top).count(), 0, "覆盖后关窗");
+
+// 覆盖会应用表单选择，原有的人设和 API 仍可按方案保留。
+await open("全不同");
+await fold("persona").locator("summary").click();
+await fold("persona").locator("[data-f=persona]").selectOption("u.png");
+await fold("api").locator("summary").click();
+await fold("api").locator("[data-f=api]").selectOption("__live");
+await refresh();
 let s = await S("a");
 assert.equal(s.persona, "u.png");
 assert.equal(s.conn.url, "https://example.com/v1");
-// 一样时卡片仍在，副标题换成说明
-await open("全不同");
-assert.match(await card().innerText(), /更新现在的条目开关，人设和 API 可选/, "和现在一样时仍显示");
-assert.ok(!(await card().evaluate((x) => x.classList.contains("is-diff"))));
-await page.keyboard.press("Escape"); await page.waitForTimeout(400);
 
-// 2) 只覆盖条目开关：API 不勾，不动
+const previous = await S("b");
 await open("留着API");
-await page.click(`${top} [data-f=sync]`); await page.waitForTimeout(400);
-await page.locator(last).locator(".pa-sheet-actions .pa-btn-primary").click(); await page.waitForTimeout(600);
+await refresh();
 s = await S("b");
-assert.equal(s.conn.url, "https://v.example/v1", "没勾的 API 不动");
-await open("留着API");
-assert.doesNotMatch(await card().innerText(), /条目开关/, "条目开关已更新");
-await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+assert.equal(s.conn.url, previous.conn.url, "保留表单中选定的站点");
+assert.deepEqual(s.states, (await S("a")).states, "两次覆盖均保存当前条目开关");
 
-// 3) 方案没记人设和 API：卡片仍在；确认窗里人设默认不勾，勾上后补记进去
 await open("没记");
-assert.match(await card().innerText(), /更新现在的条目开关/);
-await page.click(`${top} [data-f=sync]`); await page.waitForTimeout(400);
-assert.match(await confirm().innerText(), /未记录[\s\S]*→ 我/);
-assert.equal(await confirm().locator("[data-sync=persona]").isChecked(), false, "没记人设默认不勾");
-await confirm().locator("[data-sync=persona]").check();
-await page.locator(last).locator(".pa-sheet-actions .pa-btn-primary").click(); await page.waitForTimeout(600);
-assert.equal((await S("c")).persona, "u.png", "补记当前人设");
-
-// 4) 范围：展开后选「只保存勾选的分组」才显示分组列表，摘要跟着变
-await open("没记");
-await page.locator(`${top} .pa-scope-fold > summary`).click(); await page.waitForTimeout(250);
-assert.ok(await page.locator(`${top} .pa-groups-pick`).isHidden(), "选全部条目时不显示分组");
-const grp = page.locator(`${top} input[name=pa-scope3][value=groups]`);
-if (await grp.isEnabled()) {
-  await grp.check(); await page.waitForTimeout(150);
-  assert.ok(await page.locator(`${top} .pa-groups-pick`).isVisible());
-  assert.match(await page.locator(`${top} .pa-save-scope`).innerText(), /个分组|未选分组/);
+assert.match(await fold("persona").locator("summary").innerText(), /不记录/);
+await fold("prompts").locator("summary").click();
+assert.ok(await fold("prompts").locator(".pa-groups-pick").isHidden());
+const groupMode = fold("prompts").locator('[name=pa-scope][value=groups]');
+if (await groupMode.isEnabled()) {
+  await groupMode.check();
+  assert.ok(await fold("prompts").locator(".pa-groups-pick").isVisible());
+  assert.match(await fold("prompts").locator("summary").innerText(), /个分组|未选分组/);
+  await fold("prompts").locator('[name=pa-scope][value=all]').check();
 }
-await page.keyboard.press("Escape"); await page.waitForTimeout(300);
-assert.deepStrictEqual(errs, [], "没有页面错误");
+await fold("persona").locator("summary").click();
+await fold("persona").locator("[data-f=persona]").selectOption("u.png");
+await refresh();
+assert.equal((await S("c")).persona, "u.png", "补记当前人设");
+assert.deepStrictEqual(errs, []);
 await browser.close();
 console.log("scheme-sync-check ok");
