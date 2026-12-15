@@ -213,8 +213,12 @@ function schemeSections(d, scheme, persona, api) {
     for (const node of many("[data-layer-body]")) node.hidden = !enabled(node.dataset.layerBody);
     q(".pa-groups-pick").hidden = !q("[name=pa-scope][value=groups]").checked;
     const result = read(), conn = api.read();
+    const apiSummary = conn
+      ? [connLabel(conn, { model: false, group: false }), splitModelName(conn.model).name].filter(Boolean).join(" · ")
+      : "";
+    q("[data-part=api] summary small").title = connLabel(conn);
     const labels = { prompts: result.scope === "all" ? "全部条目" : result.scope.length + " 个分组",
-      persona: persona.read().personaName, api: conn && connLabel(conn),
+      persona: persona.read().personaName, api: apiSummary,
       world: schemeWorldSummary(result.world), regex: schemeRxSummary(result.regex) };
     for (const [key,label] of Object.entries(labels)) q('[data-part="' + key + '"] summary small').textContent = label || "不记录";
   };
