@@ -45,19 +45,20 @@ function syncViewport() {
   const r = rootEl2;
   // 2.15.0 酒馆的视口已禁止缩放（maximum-scale=1 或 user-scalable=no）时，iOS 点输入框不会放大页面，
   // 输入框、下拉框不必为此强行放大到 16px，字号和正文一致
-  if (r) {
-    const vp = document.querySelector('meta[name="viewport"]')?.getAttribute("content") || "";
-    r.classList.toggle("pa-nozoom", /maximum-scale\s*=\s*1(\.0*)?\b|user-scalable\s*=\s*(no|0)\b/i.test(vp));
-  }
   if (!r) return;
   const vv = window.visualViewport;
   const rawH = vv?.height && vv.height > 120 ? vv.height : window.innerHeight || document.documentElement.clientHeight || 0;
-  const h = Math.round(rawH);
+  const vvH = Math.round(rawH);
   const w = Math.round(vv?.width || window.innerWidth || document.documentElement.clientWidth || 0);
-  if (h > 0 && r._paLastVh !== h) {
-    r._paLastVh = h;
-    r.style.setProperty("--pa-vh", h + "px");
-  }
+  // 2.15.19 手机上在面板里打字时，面板保持弹键盘前的高度和位置，键盘直接盖住下半截。
+  // 以前跟着可视区缩短、挪位：iOS 26 报的可视区停在地址栏胶囊上方，面板下面空出一截透出酒馆页面，挪位又常常挪错
+  // 页面本身被键盘压矮时（部分安卓）照页面高度缩，不然面板下半截伸到页面外
+  const active = document.activeElement;
+  // 2.15.20 失焦后键盘还要滑一会儿才落下：这段时间（_paKbHold）照样不缩，不然面板先缩到键盘上方、露出底下的页面，键盘落下后才长回来
+  const holding = (r._paKbHold || 0) > Date.now();
+  const typing = !r.hidden && r._paLastVh > 0 && (holding || !!active && r.contains(active) && isEditableNode(active) && !!window.matchMedia?.("(pointer: coarse)").matches);
+  const docH = document.documentElement.clientHeight || 0;
+  const h = typing ? Math.max(vvH, docH > 120 ? Math.min(r._paLastVh, docH) : r._paLastVh) : vvH;
   let probe = document.getElementById("pa-safe-probe");
   if (!probe) {
     probe = document.createElement("div");
@@ -73,16 +74,32 @@ function syncViewport() {
   const gap = sh && h ? Math.max(0, sh - h) : 0;
   const sat = t && gap >= t - 2 ? 0 : t;
   const sab = b && t > 0 && gap >= t + b - 2 ? 0 : b;
+  const vp = document.querySelector('meta[name="viewport"]')?.getAttribute("content") || "";
+  // iOS 收键盘时高度有时先恢复，offsetTop 还停在键盘弹出时的位置。
+  // 可视区只能在布局视口内平移。外层铺满时不平移，键盘遮住的部分只让编辑窗避开。
+  const vvTop = Math.max(0, Math.min(Math.max(docH, h) - vvH, Math.round(vv?.offsetTop || 0)));
+  const vvOff = typing ? 0 : vvTop;
+  // 以旧 top 反推出定位基准。先读完两个坐标，再一次性更新可视区。
+  const offset = r.hidden ? 0 : r.getBoundingClientRect().top - probe.getBoundingClientRect().top - (parseFloat(r.style.top) || 0);
+  const targetTop = vvOff - (Math.abs(offset) > 1 ? Math.round(offset) : 0);
+  r.classList.toggle("pa-nozoom", /maximum-scale\s*=\s*1(\.0*)?\b|user-scalable\s*=\s*(no|0)\b/i.test(vp));
+  if (h > 0 && r._paLastVh !== h) {
+    r._paLastVh = h;
+    r.style.setProperty("--pa-vh", h + "px");
+  }
+  // 外层仍铺满页面，编辑窗只占键盘上方的可视区。失焦时保留到键盘落下，避免按下保存时按钮移走。
+  const covered = typing && h > vvH;
+  r.classList.toggle("pa-vv-covered", covered);
+  if (covered) {
+    const top = Math.min(h - vvH, vvTop);
+    if (r._paTop !== top) { r._paTop = top; r.style.setProperty("--pa-vv-top", top + "px"); }
+    const bottom = h - vvH - top;
+    if (r._paBottom !== bottom) { r._paBottom = bottom; r.style.setProperty("--pa-vv-bottom", bottom + "px"); }
+  }
   if (r._paLastSat !== sat) { r._paLastSat = sat; r.style.setProperty("--pa-sat", sat + "px"); }
   if (r._paLastSab !== sab) { r._paLastSab = sab; r.style.setProperty("--pa-sab", sab + "px"); }
-  // 外层被别的样式改了定位基准（transform 等）时，面板顶部会偏移：补回来
-  if (!r.hidden) {
-    const vvOff = vv?.offsetTop && Math.abs(vv.offsetTop) > 1 ? Math.round(vv.offsetTop) : 0;
-    r.style.top = vvOff ? vvOff + "px" : "0px";
-    const off = r.getBoundingClientRect().top - vvOff;
-    if (Math.abs(off) > 1) r.style.top = Math.round(vvOff - off) + "px";
-  }
-  updateKbState(r, w, h);
+  if (!r.hidden && r.style.top !== targetTop + "px") r.style.top = targetTop + "px";
+  updateKbState(r, w, vvH);
 }
 function isEditableNode(el) {
   if (!(el instanceof HTMLElement)) return false;
@@ -128,6 +145,7 @@ function buildRoot() {
                     <button class="pa-btn pa-btn-primary" data-g="save" hidden>重试保存</button>
                 </div>
                 <button class="pa-icon-btn pa-sulayout" data-g="sulayout" aria-label="切换缝合布局" hidden></button>
+                <button type="button" class="pa-org-mode" aria-pressed="false" hidden>整理</button>
                 <button class="pa-icon-btn pa-backup-btn" data-g="backups" aria-label="备份" title="备份（只存在这个浏览器里）"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg></button>
                 <button class="pa-icon-btn pa-close" data-g="close" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
             </header>
@@ -139,34 +157,58 @@ function buildRoot() {
   document.body.append(rootEl2);
   setRoot(rootEl2);
   syncViewport();
-  let vpRaf = 0;
-  const onVp = () => {
-    if (vpRaf) return;
+  // 切换输入框时视口可能只滚动，不改大小。每帧只量一次，等 WebView 的键盘动画稳定后再对一次坐标。
+  let vpRaf = 0, settleVv = 0, resized = false;
+  const syncNextFrame = () => {
+    if (rootEl2.hidden || vpRaf) return;
+    clearTimeout(settleVv);
+    settleVv = setTimeout(syncViewport, 180);
     vpRaf = requestAnimationFrame(() => {
       vpRaf = 0;
       syncViewport();
+      if (!resized) return;
+      resized = false;
       placeTabsInk(false);
       if (current === "suture" && !settings().sutureLayout) { pages.suture?.relayout?.(); paintSutureLayoutBtn(true); }
     });
   };
+  const onVp = () => { resized = true; syncNextFrame(); };
   let kbOutT = 0;
-  const onFocusIn = () => { clearTimeout(kbOutT); updateKbState(rootEl2); };
-  const onFocusOut = () => { clearTimeout(kbOutT); kbOutT = setTimeout(() => updateKbState(rootEl2), 50); };
+  const onFocusIn = (e) => {
+    clearTimeout(kbOutT);
+    if (isEditableNode(e.target)) syncNextFrame();
+    else updateKbState(rootEl2);
+  };
+  // 键盘收起的那次可视区变化可能早于失焦：失焦后再对一次高度
+  let kbHoldT = 0;
+  const onFocusOut = (e) => {
+    clearTimeout(kbOutT);
+    kbOutT = setTimeout(() => syncViewport(), 50);
+    if (isEditableNode(e.target) && window.matchMedia?.("(pointer: coarse)").matches) {
+      rootEl2._paKbHold = Date.now() + 600;
+      clearTimeout(kbHoldT);
+      kbHoldT = setTimeout(() => syncViewport(), 650);
+    }
+  };
   rootEl2.addEventListener("focusin", onFocusIn, true);
   rootEl2.addEventListener("focusout", onFocusOut, true);
   window.addEventListener("resize", onVp, { passive: true });
   window.addEventListener("orientationchange", onVp, { passive: true });
   window.visualViewport?.addEventListener("resize", onVp, { passive: true });
-  window.visualViewport?.addEventListener("scroll", onVp, { passive: true });
+  window.visualViewport?.addEventListener("scroll", syncNextFrame, { passive: true });
+  window.addEventListener("scroll", syncNextFrame, { passive: true });
   cleanups.push(() => {
     cancelAnimationFrame(vpRaf);
     clearTimeout(kbOutT);
+    clearTimeout(kbHoldT);
     rootEl2?.removeEventListener("focusin", onFocusIn, true);
     rootEl2?.removeEventListener("focusout", onFocusOut, true);
     window.removeEventListener("resize", onVp);
     window.removeEventListener("orientationchange", onVp);
     window.visualViewport?.removeEventListener("resize", onVp);
-    window.visualViewport?.removeEventListener("scroll", onVp);
+    clearTimeout(settleVv);
+    window.removeEventListener("scroll", syncNextFrame);
+    window.visualViewport?.removeEventListener("scroll", syncNextFrame);
   });
   const app = {
     showOrganize(ids) {
@@ -405,7 +447,10 @@ function show(key, sub) {
   const wasVisible = !rootEl2.hidden && (PAGE_EL[current] || current) === (PAGE_EL[k] || k) && rootEl2.dataset.paShown === "1";
   const prevSec = rootEl2.dataset.paSec || "";
   current = k;
-  if (k !== "organize") rootEl2.classList.remove("pa-selecting");
+  if (k !== "organize") {
+    rootEl2.classList.remove("pa-selecting");
+    rootEl2.querySelector(".pa-org-mode").hidden = true;
+  }
   if (sec === "check") lastCheckPage = k;
   if (sec === "preset") lastPresetPage = k;
   if (sec === "more" && settings().moreTab !== k) {
@@ -596,6 +641,10 @@ function pushBackState() {
     backArmed = true;
   } catch {}
 }
+// 先退出当前页的整理或批量删除，再响应关闭面板。
+function selectionExitButton() {
+  return [...rootEl2.querySelectorAll(".pa-page:not([hidden]) [data-esc-del], .pa-org-mode[aria-pressed=true]")].find((b) => b.offsetParent);
+}
 function onPopState() {
   if (!backArmed) return;
   backArmed = false;
@@ -607,10 +656,9 @@ function onPopState() {
     pushBackState();
     return;
   }
-  // 原地多选删除模式激活时，返回先退出多选删除
-  const delCancel = [...rootEl2.querySelectorAll(".pa-page:not([hidden]) [data-esc-del]")].find((b) => b.offsetParent);
-  if (delCancel) {
-    delCancel.click();
+  const exit = selectionExitButton();
+  if (exit) {
+    exit.click();
     pushBackState();
     return;
   }
@@ -660,11 +708,10 @@ function onRootKey(e) {
       return;
     }
   }
-  // 原地多选删除模式激活时，Esc 先退出删除模式
-  const delCancel = [...rootEl2.querySelectorAll(".pa-page:not([hidden]) [data-esc-del]")].find((b) => b.offsetParent);
-  if (delCancel) {
+  const exit = selectionExitButton();
+  if (exit) {
     e.preventDefault();
-    delCancel.click();
+    exit.click();
     return;
   }
   const bkOpen = rootEl2.querySelector(".pa-page:not([hidden]) .pa-bk-detail:not([hidden]) [data-esc-back]");
@@ -1172,7 +1219,8 @@ async function autoApplyBinding() {
     const presetOk = currentPresetName() === sc.preset;
     const personaOk = !sc.persona || currentPersona() === sc.persona;
     const siteOk = !connDiffers(schemeConn(sc));
-    if (presetOk && personaOk && siteOk && schemeMatches(d, sc) && !schemeLayerDiff(sc, schemeLive(d)).length) return sc;
+    // 共用书可能在面板外被改过。进入绑定聊天时用实时数据核对，不能凭上次快照跳过。
+    if (!sc.world?.entries && presetOk && personaOk && siteOk && schemeMatches(d, sc) && !schemeLayerDiff(sc, schemeLive(d)).length) return sc;
     return await applyScheme(sc, { quiet: true, silent: true }) ? sc : null;
   } catch (e) {
     console.warn("[焦香鸡翅] 套用聊天绑定方案失败", e);
@@ -1279,7 +1327,17 @@ function bindEvents() {
     // 2.12.0 换了聊天（可能换了角色）：世界书、正则页跟着正在聊天的角色
     if (rootEl2 && !rootEl2.hidden && (current === "books" || current === "rx" || current === "reply")) pages[current]?.onChat?.();
   });
-  on(et2.WORLDINFO_SETTINGS_UPDATED, () => { if (rootEl2 && !rootEl2.hidden && current === "books") pages.books?.onWorldSettings?.(); });
+  const worldChanged = name => {
+    invalidateSchemeWorldEntries(typeof name === "string" && name ? name : undefined);
+    requestAnimationFrame(() => {
+      if (rootEl2 && !rootEl2.hidden && current === "schemes") pages.schemes?.render();
+    });
+  };
+  on(et2.WORLDINFO_UPDATED, worldChanged);
+  on(et2.WORLDINFO_SETTINGS_UPDATED, () => {
+    worldChanged();
+    if (rootEl2 && !rootEl2.hidden && current === "books") pages.books?.onWorldSettings?.();
+  });
   bindCharBooks(on, et2);
   // 2.11.5 站点模型跟随当前模型；切换预设读入预设里的模型时暂停，切完再等 2 秒（方案套用的连接在这期间完成）
   on(et2.OAI_PRESET_CHANGED_BEFORE, () => holdModelSync(1e4));

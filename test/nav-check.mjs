@@ -147,7 +147,8 @@ const state = (page) => page.evaluate(() => {
 for (const [w, h] of [[1280, 800], [1024, 768]]) {
   const { page, errs } = await boot({ width: w, height: h }, false);
   await page.evaluate(() => window.__presetAtelier.open());
-  await page.waitForTimeout(300);
+  // 宽屏入场动画会缩放整个面板。等缩放结束再量侧栏的位置和尺寸。
+  await page.locator("#pa-root .pa-shell:not(.pa-shell-in)").waitFor();
   let s = await state(page);
   assert.deepEqual(s.nav, ["预设", "缝合", "检查", "连接", "方案", "清理", "体检", "设置"]);
   const side = await page.evaluate(() => document.querySelector(".pa-tabs").getBoundingClientRect().toJSON());

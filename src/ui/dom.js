@@ -285,6 +285,12 @@ const onTipBtn = (e) => {
   b.classList.toggle("on", open);
 };
 // 2.12.20 输入方式：按 Tab、方向键时给面板记 data-kbd，按下鼠标、手指时去掉；输入框的粗外圈只在键盘导航时出现
+// 挂到 window/document 的手势随面板销毁，避免脚本重载后旧实例继续响应。
+const panelEvents = new AbortController();
+function panelListen(target, event, fn, capture = false) {
+  target.addEventListener(event, fn, { capture, signal: panelEvents.signal });
+}
+const panelObservers = new Set();
 var kbdWatch = false;
 function watchKbd() {
   if (kbdWatch || typeof document === "undefined") return;
@@ -294,6 +300,13 @@ function watchKbd() {
 }
 function setRoot(el2) {
   rootEl = el2;
+  if (!el2) return;
+  cleanups.push(() => {
+    panelEvents.abort();
+    for (const stop of panelObservers) stop();
+    panelObservers.clear();
+    rootEl = null;
+  });
   watchKbd();
   el2?.addEventListener("click", noteTap, true);
   el2?.addEventListener("click", onTipBtn);
@@ -1168,41 +1181,110 @@ function scrollHint(box, host = box?.parentElement) {
   box.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(() => paint()); }, { passive: true });
   return (hold = 900) => requestAnimationFrame(() => paint(hold));
 }
+// 键盘弹出前浏览器可能已经判定正文可见。等弹窗实际变矮，再把上面的设置滚出视野。
+// 只滚表单，保留手动滚动和长文中的编辑位置，不改变展开状态或焦点。
+function keepEntryTextVisible(wrap) {
+  const ta = wrap.querySelector(".pa-edit-text");
+  if (!ta || !window.matchMedia?.("(pointer: coarse)").matches) return;
+  const box = ta.closest(".pa-sheet-body");
+  let frame = 0, original = 0, adjusted = null;
+  const align = () => {
+    if (!wrap.isConnected) return;
+    const height = window.visualViewport?.height || window.innerHeight;
+    const keyboard = Math.max(window.innerHeight, rootEl?._paBaseVh || 0) - height >= 100;
+    if (!keyboard) {
+      // 用户在输入期间滚动过，就留在当前位置。
+      if (adjusted !== null && Math.abs(box.scrollTop - adjusted) <= 1) box.scrollTop = original;
+      adjusted = null;
+      return;
+    }
+    if (document.activeElement !== ta) return;
+    const delta = ta.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+    if (delta <= 1) return;
+    const before = box.scrollTop;
+    if (adjusted === null || Math.abs(before - adjusted) > 1) original = before;
+    adjusted = Math.min(before + delta, box.scrollHeight - box.clientHeight);
+    box.scrollTop = adjusted;
+  };
+  // 从名称切回正文时键盘高度可能不变。
+  const onFocus = () => {
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; align(); });
+  };
+  const ro = typeof ResizeObserver === "function" ? new ResizeObserver(align) : null;
+  if (ro) ro.observe(box);
+  else window.visualViewport?.addEventListener("resize", onFocus);
+  ta.addEventListener("focus", onFocus);
+  const stop = () => {
+    ro?.disconnect();
+    if (!ro) window.visualViewport?.removeEventListener("resize", onFocus);
+    cancelAnimationFrame(frame);
+    ta.removeEventListener("focus", onFocus);
+    panelObservers.delete(stop);
+  };
+  panelObservers.add(stop);
+  wrap.addEventListener("pa-closed", stop, { once: true });
+}
+
 // 3.0.2 正文框随内容增高，整个窗口一起滚，框里不单独滚。打开时量一次不够：网络字体（中文字体按字分片下载）晚到，
 // 或框变宽变窄（转屏、出现滚动条、展开全屏）后字会重新折行，框比内容矮，末尾几行被裁掉又滚不到。这些时候都重量一次
 function autoGrow(ta, minH = () => 0) {
   if (!ta) return () => {};
-  const fit = () => {
-    if (!ta.isConnected) return;
+  let frame = 0, lastWidth = 0, lastLength = 0, shrink = false, ro, stopped = false;
+  const fonts = document.fonts;
+  const fit = (measure = true) => {
+    if (stopped || !ta.isConnected) return;
+    if (ta.matches(".pa-sheet.pa-sheet-edit .pa-edit-text") && CSS.supports("field-sizing", "content")) {
+      ta.style.removeProperty("height");
+      stop();
+      return;
+    }
+    lastLength = ta.value.length;
+    const min = minH();
+    if (!measure && !shrink) {
+      const height = ta.scrollHeight, current = ta.clientHeight;
+      if (height > current) ta.style.height = Math.max(min, height + ta.offsetHeight - current) + "px";
+      return;
+    }
+    shrink = false;
     const box = ta.closest(".pa-sheet-body, .pa-editpane-body");
     const top = box?.scrollTop;
-    // 量的时候先不撑满剩余高度、不出滚动条（滚动条占宽会多折一行），量完再放开
     ta.style.flexGrow = "0";
     ta.style.setProperty("overflow-y", "hidden", "important");
     ta.style.height = "0px";
     const edge = ta.offsetHeight - ta.clientHeight;
-    ta.style.height = Math.max(minH(), ta.scrollHeight + edge) + "px";
+    ta.style.height = Math.max(min, ta.scrollHeight + edge) + "px";
     ta.style.removeProperty("overflow-y");
     ta.style.flexGrow = "";
     if (box && top != null) box.scrollTop = top;
   };
-  const later = () => requestAnimationFrame(fit);
-  const fonts = document.fonts;
-  const onFonts = () => { if (ta.isConnected) later(); else fonts?.removeEventListener?.("loadingdone", onFonts); };
-  ta.addEventListener("input", fit);
-  requestAnimationFrame(() => requestAnimationFrame(() => { fit(); fonts?.ready?.then(later).catch?.(() => {}); }));
-  setTimeout(fit, 350);
-  fonts?.addEventListener?.("loadingdone", onFonts);
+  const later = () => {
+    if (frame || stopped) return;
+    frame = requestAnimationFrame(() => { frame = 0; fit(false); });
+  };
+  const measure = () => { shrink = true; later(); };
+  const stop = () => {
+    stopped = true;
+    ro?.disconnect();
+    cancelAnimationFrame(frame);
+    clearTimeout(initial);
+    fonts?.removeEventListener?.("loadingdone", measure);
+    panelObservers.delete(stop);
+  };
+  ta.addEventListener("input", (e) => {
+    // 删除换行和自动折行都可能缩短正文。仅在可能回缩时重新量自然高度。
+    if (ta.value.length <= lastLength || e.inputType === "insertFromPaste" || e.inputType === "historyUndo") shrink = true;
+    later();
+  });
+  const initial = setTimeout(() => ta.isConnected ? measure() : stop(), 350);
+  panelObservers.add(stop);
+  measure();
+  fonts?.ready?.then(measure).catch?.(() => {});
+  fonts?.addEventListener?.("loadingdone", measure);
   if (typeof ResizeObserver === "function") {
-    let lastW = -1;
-    const ro = new ResizeObserver((es) => {
-      if (!ta.isConnected) {
-        ro.disconnect();
-        fonts?.removeEventListener?.("loadingdone", onFonts);
-        return;
-      }
-      const w = Math.round(es[0].contentRect.width);
-      if (w && w !== lastW) { lastW = w; later(); }
+    ro = new ResizeObserver((es) => {
+      if (!ta.isConnected) return stop();
+      const width = Math.round(es[0].contentRect.width);
+      if (width && width !== lastWidth) { lastWidth = width; measure(); }
     });
     ro.observe(ta);
   }
@@ -1812,7 +1894,10 @@ function initDelMorph(root) {
   // 2.20.0 全局拦截原生 <select class="pa-select">，改为毛玻璃等宽下拉菜单，彻底告别系统灰方框
   // 3.0.3 手指抬起、且没有滑动才打开。原先一按下就打开：从框上开始滑动页面也会弹出菜单；
   // 安卓上抬手后的那次点击会落到刚铺上的遮罩上，被当成点了菜单外面，菜单一闪就关
-  let selOpenLock = false, selTap = null, selEatUntil = 0;
+  let selOpenLock = false, selTap = null, openingTap = null;
+  const releaseTap = () => { openingTap = null; };
+  panelListen(window, "pointerdown", releaseTap, true);
+  panelListen(window, "keydown", releaseTap, true);
   root.addEventListener("pointerdown", (ev) => {
     const sel = ev.target.closest?.("select.pa-select");
     if (!sel || sel.disabled || sel.multiple || selOpenLock || ev.button > 0) return;
@@ -1821,24 +1906,21 @@ function initDelMorph(root) {
     ev.stopPropagation();
     selTap = { sel, id: ev.pointerId, x: ev.clientX, y: ev.clientY };
   }, true);
-  window.addEventListener("pointermove", (ev) => {
+  panelListen(window, "pointermove", (ev) => {
     if (selTap && ev.pointerId === selTap.id && Math.hypot(ev.clientX - selTap.x, ev.clientY - selTap.y) > 10) selTap = null;
   }, true);
-  window.addEventListener("pointercancel", (ev) => { if (selTap && ev.pointerId === selTap.id) selTap = null; }, true);
-  window.addEventListener("pointerup", (ev) => {
+  panelListen(window, "pointercancel", (ev) => { if (selTap && ev.pointerId === selTap.id) selTap = null; }, true);
+  panelListen(window, "pointerup", (ev) => {
     const t = selTap;
     if (!t || ev.pointerId !== t.id) return;
     selTap = null;
     if (!t.sel.isConnected || t.sel.disabled || selOpenLock) return;
-    selEatUntil = Date.now() + 700;
     openSelect(t.sel);
   }, true);
-  // 打开后紧跟着的那次点击（落在遮罩或选择框上）不算点了菜单外面
-  document.addEventListener("click", (ev) => {
-    if (!selEatUntil || Date.now() > selEatUntil) return;
-    const t = ev.target;
-    if (!(t instanceof Element) || !(t.matches(".pa-sheet-mask") || t.closest("select.pa-select"))) return;
-    selEatUntil = 0;
+  // 一次触摸可能给原控件和新遮罩各补一次点击。只拦这次手势，下一次按下立即放行。
+  panelListen(document, "click", (ev) => {
+    if (!openingTap || !ev.detail || Date.now() > openingTap.until) return;
+    if (!openingTap.sel.contains(ev.target) && !openingTap.mask.contains(ev.target)) return;
     ev.preventDefault();
     ev.stopPropagation();
   }, true);
@@ -1860,6 +1942,8 @@ function initDelMorph(root) {
       anchor: sel,
       actions: [],
       onMount: (w) => {
+        openingTap = { sel, mask: w, until: Date.now() + 700 };
+        w.addEventListener("pa-closed", releaseTap, { once: true });
         body.addEventListener("click", (ce) => {
           const item = ce.target.closest("[data-v]");
           if (!item || item.disabled) return;

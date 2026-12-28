@@ -7,7 +7,7 @@ function mountPlan(schemesPage, connPage) {
   // 方案改动后刷新站点列表（站点标题显示被哪些预设的方案使用）
   const sc = mountSchemes(schemesPage.querySelector(".pa-plan-schemes"), { after: () => api.render() });
   return {
-    schemes: { render: () => sc.render(), destroy: sc.destroy },
+    schemes: { render: (_k, fresh) => sc.render(fresh), destroy: sc.destroy },
     conn: { render: () => api.render() },
     opts: () => api.render()
   };

@@ -2691,6 +2691,8 @@ html.pa-open #pa-ball, #pa-ball[hidden] { display: none !important; }
 #pa-root .pa-tiphead { flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 #pa-root .pa-tiphead > .pa-tiptitle { flex: 1 1 60%; min-width: 0; margin: 0; text-wrap: pretty; }
 #pa-root .pa-tiphead > .pa-tip-body { flex: 1 1 100%; }
+/* 3.0.15 酒馆默认给 textarea 限高 90dvh。按内容增高的框要能撑开，才能随外层滚到最后一行。 */
+#pa-root :is(.pa-edit-text, .pa-rx-ta) { max-height: none !important; }
 /* 正文框高度量小了时仍可在框内滚动 */
 #pa-root .pa-edit-text { overflow-y: auto; }
 #pa-root .pa-note { resize: none; overflow: hidden; min-height: 40px; line-height: 1.45; overflow-wrap: anywhere; }
@@ -8129,6 +8131,10 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   #pa-root#pa-root .pa-sheet-mask.pa-mask-full-m.pa-sheet-expanded {
     padding-top: var(--pa-sat, env(safe-area-inset-top, 0px)) !important;
   }
+  #pa-root#pa-root.pa-vv-covered .pa-mask-full-m:has(> .pa-sheet-edit) {
+    padding-block: max(var(--pa-sat, 0px), var(--pa-vv-top)) var(--pa-vv-bottom) !important;
+    transition: none;
+  }
   #pa-root#pa-root .pa-sheet-mask.pa-mask-full-m.pa-sheet-dragging,
   #pa-root#pa-root .pa-sheet-mask.pa-mask-full-m.pa-sheet-dragging > .pa-sheet.pa-sheet-full-m {
     transition: none !important;
@@ -10195,6 +10201,13 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   overflow-y: auto !important;
   resize: none;
 }
+/* 原生按内容排版时也保留 overflow-y: auto，避免其他主题限制高度时无法滚动。 */
+@supports (field-sizing: content) {
+  #pa-root#pa-root .pa-sheet.pa-sheet-edit .pa-edit-text {
+    field-sizing: content;
+    height: auto;
+  }
+}
 #pa-root#pa-root .pa-main,
 #pa-root#pa-root .pa-page {
   contain: layout style;
@@ -11007,3 +11020,109 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 #pa-root .pa-br-row small, #pa-root .pa-br-error { color: var(--pa-warn); overflow-wrap: anywhere; font-size: var(--pa-fs-s); }
 #pa-root .pa-br [aria-invalid=true] { border-color: var(--pa-warn) !important; }
 #pa-root .pa-br-tune { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 10px; grid-column: 1/-1; }
+
+/* 正则分组的折叠按钮和开关各自接收键盘、触控操作。 */
+#pa-root .pa-rx-ghead { padding-right: calc(8px + env(safe-area-inset-right)); }
+#pa-root .pa-rx-ghead [data-r=gfold], #pa-root .pa-sl-rhead {
+  display: flex; align-items: center; gap: 5px; padding: 0; min-height: 40px;
+  border: 0; background: transparent; color: inherit; text-align: left; font: inherit;
+  cursor: pointer; min-width: 0; flex: 1;
+}
+#pa-root .pa-rx-gswitch.pa-partial input:checked + i { background: #b27421; }
+#pa-root .pa-rx-gswitch input:checked + i::after { background: white; }
+#pa-root .pa-rx-gswitch::before { content: ""; position: absolute; inset: -7px -4px; }
+#pa-root .pa-sheet-scheme :is(.pa-sl-fold, .pa-sl-fold *, .pa-sl-refresh, .pa-scheme-edit) {
+  min-width: 0; max-width: 100%; box-sizing: border-box;
+}
+#pa-root .pa-sl-tools { flex-wrap: wrap; gap: 0 14px; }
+#pa-root .pa-sl-rgroup, #pa-root .pa-we-book { border-top: 1px solid var(--pa-line); }
+#pa-root .pa-sl-rhead { width: 100%; font-weight: 600; }
+#pa-root .pa-sl-rhead > span:first-child, #pa-root .pa-we-head label { flex: 1; overflow-wrap: anywhere; }
+#pa-root .pa-sl-rhead[aria-expanded=false] svg { transform: none; }
+#pa-root .pa-sl-rhead .pa-caret { flex: none; display: flex; }
+#pa-root .pa-sl-rhead small, #pa-root .pa-we-head :is(small,button) {
+  flex: none; white-space: nowrap; font-weight: 400; font-variant-numeric: tabular-nums;
+}
+#pa-root .pa-sl-rgroup > div { padding-left: 10px; }
+#pa-root .pa-sl.pa-we { margin: 0; padding-inline: 0; border: 0; border-top: 1px solid var(--pa-line); }
+#pa-root .pa-we [data-we-books] > small { display: block; line-height: 1.5; margin-bottom: 5px; overflow-wrap: anywhere; }
+#pa-root .pa-we-head { display: flex; align-items: center; gap: 6px; min-height: 40px; }
+#pa-root .pa-we-body { padding: 4px 0 8px; }
+#pa-root .pa-we-rows {
+  margin-top: 5px; max-height: 240px; max-height: min(320px, calc(var(--pa-vh, 100dvh) * .36));
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+}
+#pa-root .pa-we .pa-inline-check span { overflow-wrap: anywhere; }
+#pa-root .pa-sl .pa-link { min-height: 40px; }
+#pa-root .pa-sl .pa-link:not(.pa-file)::after { content: none; }
+#pa-root .pa-sl :is(button,label,input), #pa-root .pa-rx-ghead :is(button,label,input) {
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+#pa-root .pa-sl :is(button,input):focus-visible, #pa-root .pa-rx-ghead button:focus-visible {
+  outline: 2px solid var(--pa-info, var(--pa-thread)); outline-offset: -2px;
+}
+@media (hover: hover) {
+  #pa-root .pa-sl-rhead:hover, #pa-root .pa-we-rows label:hover { background: var(--pa-card-2); }
+}
+
+/* 3.0.15 预设条目：长名称完整折行，标签放不下时另起一行。缝合、世界书和正则的行不受影响。 */
+#pa-root .pa-list .pa-row .pa-nameline { flex-wrap: wrap; row-gap: 3px; }
+#pa-root .pa-list .pa-row .pa-nameline > .pa-name {
+    max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.45;
+}
+#pa-root .pa-list .pa-row .pa-nameline > .pa-badges { max-width: 100%; }
+#pa-root .pa-org-mode {
+    flex: none; min-width: 44px; min-height: 44px; padding: 0 6px;
+    background: none; border: 0; color: var(--pa-text); font-weight: 600; cursor: pointer;
+}
+#pa-root .pa-org-mode:active { opacity: .6; }
+#pa-root .pa-org-mode[aria-pressed="true"] { color: var(--pa-thread); }
+#pa-root .pa-org-mode:focus-visible { outline: 2px solid var(--pa-thread); outline-offset: -3px; }
+#pa-root :is(.pa-org-read, .pa-org-sort) .pa-row { min-height: 48px; padding-block: 0; }
+#pa-root :is(.pa-org-read, .pa-org-sort) .pa-row .pa-namebox {
+    align-self: stretch; padding-block: 9px; -webkit-touch-callout: none; touch-action: pan-y pinch-zoom;
+}
+#pa-root :is(.pa-org-read, .pa-org-sort) .pa-row > .pa-peek,
+#pa-root .pa-org-read :is(.pa-handle, .pa-check, .pa-group-select),
+#pa-root .pa-org-sort :is(.pa-switch, .pa-tri) { display: none; }
+#pa-root .pa-org-read :is(.pa-ghead, .pa-row) { padding-inline: 14px 12px; }
+#pa-root .pa-org-read .pa-loose > .pa-row { padding-inline: 15px 13px; }
+#pa-root .pa-org-read .pa-row > .pa-switch { margin-left: 0; }
+/* 条目左侧的竖条只表示开启状态，勾选和缝合位置由各自的标记表示。 */
+#pa-root :is(.pa-src-list, .pa-dst-list, .pa-review) { --pa-entry-bar: var(--pa-info, var(--pa-thread)); }
+#pa-root .pa-review .pa-item-head { position: relative; }
+#pa-root :is(.pa-org-read, .pa-src-list, .pa-dst-list) .pa-row:not(.pa-off)::before,
+#pa-root .pa-review .pa-item:not(.pa-item-off) > .pa-item-head::before {
+    content: ""; position: absolute; inset: 9px auto 9px 0; width: 3px;
+    border-radius: 0 3px 3px 0; background: var(--pa-entry-bar, var(--pa-switch-on, var(--pa-thread))); pointer-events: none;
+}
+#pa-root :is(.pa-org-read, .pa-src-list, .pa-dst-list) .pa-goff .pa-row::before { display: none; }
+#pa-root .pa-org-sort :is(.pa-ghead, .pa-row) { padding-inline: 4px; gap: 4px; }
+#pa-root .pa-org-sort .pa-loose > .pa-row { padding-inline: 5px; }
+#pa-root .pa-org-sort .pa-ghead .pa-group-select { width: 40px; height: 40px; }
+#pa-root .pa-org-sort .pa-row > .pa-check { margin-inline: 10px; }
+#pa-root .pa-org-sort :is(.pa-row, .pa-ghead) > .pa-handle { order: 2; width: 44px; height: 44px; opacity: 1; }
+#pa-root .pa-org-sort .pa-row.pa-off .pa-name { color: var(--pa-text); }
+
+/* 角色和位置直接点选，触控区覆盖整个选项。 */
+#pa-root .pa-item-ctl.pa-entry-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#pa-root .pa-entry-fields .pa-field { min-width: 0; }
+#pa-root .pa-entry-fields .pa-entry-choice {
+    grid-column: 1 / -1; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px;
+}
+#pa-root .pa-entry-choice [role=radiogroup] {
+    display: flex; border-radius: 10px; background: var(--pa-card); padding: 3px; gap: 3px;
+}
+#pa-root .pa-entry-choice label { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
+#pa-root .pa-entry-choice input[type=radio] {
+    position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer;
+}
+#pa-root .pa-entry-choice label > span {
+    display: grid; place-items: center; width: 100%; min-height: 34px; text-align: center;
+    border-radius: 7px; padding: 4px; font-size: var(--pa-fs-c); color: var(--pa-text); line-height: 1.4;
+}
+#pa-root .pa-entry-choice input:checked + span { background: var(--pa-thread); color: var(--pa-on-accent); font-weight: 600; }
+#pa-root .pa-entry-choice input:focus-visible + span { outline: 2px solid var(--pa-info, var(--pa-thread)); outline-offset: 1px; }
+@media (pointer: coarse) {
+    #pa-root .pa-entry-choice label > span { min-height: 44px; }
+}

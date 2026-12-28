@@ -767,3 +767,5 @@ require("./regex-core.cjs");
 require("./regex-host.cjs");
 require("./compat-floor.cjs");
 require("./batch-rename-core.cjs");
+require("./scheme-world-core.cjs");
+require("./scheme-world-runtime.cjs");
