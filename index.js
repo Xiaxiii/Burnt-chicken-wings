@@ -3195,23 +3195,20 @@ async function waitConnect(ms) {
 }
 // 只为本站的密钥和状态接口保留原生 fetch。扩展加载前已被包装时，从同源空白页取回。
 const isNativeSiteFetch = (fn) => typeof fn === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(fn));
-let nativeSiteFetch;
+// 在 watchMirrorWrites 安装自身的监听前保留原生请求。
+const siteFetchWrapped = typeof window === "undefined" || !isNativeSiteFetch(window.fetch);
+let nativeSiteFetch = siteFetchWrapped ? null : window.fetch.bind(window);
 function cleanFetch(url, options) {
   if (!nativeSiteFetch) {
-    const original = window.fetch;
-    if (isNativeSiteFetch(original)) {
-      nativeSiteFetch = original.bind(window);
-    } else {
-      const frame = document.createElement("iframe");
-      frame.hidden = true;
-      try {
-        document.documentElement.append(frame);
-        const fetchFn = frame.contentWindow?.fetch;
-        if (!isNativeSiteFetch(fetchFn)) throw new Error("无法获取原生请求接口，请检查其他扩展");
-        nativeSiteFetch = fetchFn.bind(window);
-      } finally {
-        frame.remove();
-      }
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    try {
+      document.documentElement.append(frame);
+      const fetchFn = frame.contentWindow?.fetch;
+      if (!isNativeSiteFetch(fetchFn)) throw new Error("无法获取原生请求接口，请检查其他扩展");
+      nativeSiteFetch = fetchFn.bind(window);
+    } finally {
+      frame.remove();
     }
   }
   return nativeSiteFetch(url, options);
@@ -3257,7 +3254,7 @@ async function fetchModelList(site) {
   const body = { chat_completion_source: site.source };
   if (site.source === "custom") body.custom_url = site.url;
   // 缺少酒馆请求头接口且 fetch 已被改写时，沿用旧版隔离请求，仅靠安静切键选择密钥。
-  const isolated = !ctx().getRequestHeaders && !isNativeSiteFetch(window.fetch);
+  const isolated = !ctx().getRequestHeaders && siteFetchWrapped;
   if (!isolated && sameModelEndpoint(site, liveConnection())) {
     const s = mods.openai?.oai_settings || {};
     if (s.reverse_proxy) {
