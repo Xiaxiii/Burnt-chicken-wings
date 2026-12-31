@@ -61,7 +61,13 @@ async function modelPicker({ site = null, keys = null, list = [], fetched = fals
   const allSet = new Set(all);
   const ownersOf = new Map(all.map((m) => [m, []]));
   if (multi) for (const k of keys) for (const m of new Set(k.models || [])) ownersOf.get(m).push(k);
-  const fams = () => familyGroups(all.filter((m) => !cats().some((c) => c.models.includes(m))));
+  let families;
+  const fams = () => {
+    if (families) return families;
+    const assigned = new Set(cats().flatMap((c) => c.models));
+    families = familyGroups(all.filter((m) => !assigned.has(m)));
+    return families;
+  };
   const cats = () => site?.modelCats || [];
   const canCat = !!site || familyGroups(all).length > 1;
   const views = [["model", "按模型"], ...canCat ? [["cat", "按分类"]] : [], ...multi ? [["group", "按分组"]] : []];
@@ -96,10 +102,8 @@ async function modelPicker({ site = null, keys = null, list = [], fetched = fals
   const box = body.querySelector(".pa-mpick-list");
   let picked = null;
   const query = () => input.value.trim();
-  const hit = (m) => {
-    const ql = query().toLowerCase();
-    return !ql || m.toLowerCase().includes(ql);
-  };
+  let needle = "";
+  const hit = (m) => !needle || m.toLowerCase().includes(needle);
   const chip = (m, k) => {
     const on = m === cur && k.id === curKey;
     return `<button type="button" class="pa-kchip${on ? " on" : ""}" data-m="${esc(m)}" data-k="${esc(k.id)}" aria-pressed="${on}">${esc(kname(k))}</button>`;
@@ -137,6 +141,7 @@ async function modelPicker({ site = null, keys = null, list = [], fetched = fals
     if (q !== qLast) {
       qClosed.clear();
       qLast = q;
+      needle = q.toLowerCase();
     }
     if (mode === "model") {
       box.innerHTML = custom() + all.filter(hit).map(row).join("") || none;
@@ -194,6 +199,7 @@ async function modelPicker({ site = null, keys = null, list = [], fetched = fals
     sel.clear();
   };
   const saveCats = () => {
+    families = null;
     if (!site.modelCats) site.modelCats = [];
     saveSettings();
   };
@@ -738,11 +744,6 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const refreshed = refreshedLiveModelOptions(live);
     const liveModels = refreshed || liveModelOptions(live);
     if (refreshed && live.source === "custom" && !connApplying) replaceCustomModelOptions(refreshed, live.model);
-    // 尚未明确拉取的单密钥旧站点仍可从酒馆同步已加载的列表。
-    if (!refreshed && !connApplying && ak && !siteMulti(active) && !ak.modelsFetched && (!ak.secretId || ak.secretId === live.secretId) && liveModels.length && JSON.stringify(ak.models || []) !== JSON.stringify(liveModels)) {
-      ak.models = liveModels;
-      saveSettings();
-    }
     followLiveModel();
     const dot = `<span class="pa-dot pa-tag-ok-pill ${live.online ? "pa-dot-on" : ""}">${live.online ? "已连接" : "未连接"}</span>`;
     // 2.8.1 当前连接：名称、网址、模型、余额；测试、拉取、编辑为标题行的小图标，编辑一步打开站点窗口
@@ -950,13 +951,18 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
   async function fetchAllKeys(site, keys = site.keys) {
     const failed = [];
     const results = new Map();
-    for (const k of keys) {
-      try {
-        results.set(k, await getModels(keyView(site, k.id)));
-      } catch (e) {
-        failed.push(k);
-        console.warn("[焦香鸡翅] 拉取模型失败", keyName(site, k), e);
-      }
+    try {
+      const batch = await withSiteKeys(keys.map((k) => keyView(site, k.id)), fetchModelList);
+      batch.forEach(({ value, error }, i) => {
+        if (!error) results.set(keys[i], value);
+        else {
+          failed.push(keys[i]);
+          console.warn("[焦香鸡翅] 拉取模型失败", keyName(site, keys[i]), error);
+        }
+      });
+    } catch (error) {
+      failed.push(...keys);
+      console.warn("[焦香鸡翅] 读取密钥失败", error);
     }
     // 部分成功时，失败分组的旧名单不能混进本次结果。全部失败时保留上次的名单。
     if (results.size) for (const k of keys) Object.assign(k, { models: results.get(k) || [], modelsFetched: true });
@@ -1235,7 +1241,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
               const { ok, bad } = await fetchAllKeys(view, use);
               paintKeys();
               const n = new Set(use.flatMap((k) => k.models || [])).size;
-              if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}密钥请求失败（额度用完或已失效）`, "warning");
+              if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}拉取失败，请检查网络或密钥`, "warning");
               if (ok && n) {
                 toast(`已获取 ${n} 个模型，可在上方「模型」中选用`, "success");
               } else if (ok) toast("站点未返回模型，可手动输入模型名称", "warning");
@@ -1859,7 +1865,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
         if (bad.length < active.keys.length) flash("fetch");
         saveSettings();
         const n = new Set(active.keys.flatMap((k) => k.models || [])).size;
-        if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}密钥请求失败（额度用完或已失效）`, "warning");
+        if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}拉取失败，请检查网络或密钥`, "warning");
         if (bad.length < active.keys.length) toast(n ? `已拉取 ${n} 个模型，点模型框的 ▾ 选择` : "站点未返回模型，可点模型框手动填写", n ? "success" : "warning");
         return render();
       }
@@ -1947,11 +1953,11 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       if (siteMulti(site)) {
         const { bad } = await fetchAllKeys(site);
         saveSettings();
-        if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}密钥请求失败（额度用完或已失效）`, "warning");
+        if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}拉取失败，请检查网络或密钥`, "warning");
         return render();
       }
       try {
-        site.models = await getModels(site);
+        Object.assign(site, { models: await getModels(site), modelsFetched: true });
         saveSettings();
         toast(site.models.length ? `已获取 ${site.models.length} 个模型` : "站点未返回模型", site.models.length ? "success" : "warning");
       } catch (err) {
@@ -2012,8 +2018,9 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       await readSecretState();
       const live = liveConnection();
       if (!SOURCES[live.source]) return toast("暂不支持保存当前连接类型", "warning");
-      const s = { id: uid(), name: `${SOURCES[live.source].label.split("（")[0]}${live.url ? " " + hostOf(live.url) : ""}`, source: live.source, url: live.url || "", model: live.model || "", models: liveModelOptions(live), secretId: live.secretId, keyMask: live.secretMask, note: "" };
-      if (refreshedLiveModelOptions(live)) s.modelsFetched = true;
+      const refreshed = refreshedLiveModelOptions(live);
+      const s = { id: uid(), name: `${SOURCES[live.source].label.split("（")[0]}${live.url ? " " + hostOf(live.url) : ""}`, source: live.source, url: live.url || "", model: live.model || "", models: refreshed || [], secretId: live.secretId, keyMask: live.secretMask, note: "" };
+      if (refreshed) s.modelsFetched = true;
       sites().push(s);
       settings().activeSiteId = s.id;
       saveSettings();

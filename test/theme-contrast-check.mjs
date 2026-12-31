@@ -14,10 +14,10 @@ const source = `var BUILD_KIND="extension"; var VERSION=${JSON.stringify(pkg.ver
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const errors = [];
 const themes = [
-  { name: '浅色', bg: [249, 241, 228], text: '#3d4540', accent: '#5f7f68', em: '#59625b' },
-  { name: '深色', bg: [32, 33, 38], text: '#e4e1dc', accent: '#d0debd', em: '#a9bfae' },
-  { name: '浅底浅字', bg: [249, 241, 228], text: '#f8efe0', accent: '#faf8eb', em: '#e8e2d7' },
-  { name: '深底深字', bg: [32, 33, 38], text: '#292b30', accent: '#25272a', em: '#2a2c2f' }
+  { name: '浅色', id: 'su', bg: [255, 255, 255] },
+  { name: '深色', id: 'night', bg: [38, 42, 48] },
+  { name: '晴空蓝白', id: 'sky', bg: [242, 248, 255], line: '#a4c3de' },
+  { name: '青茶', id: 'tea', bg: [243, 248, 242], line: '#a6c4b4' }
 ];
 const luminance = rgb => rgb.map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
 const ratio = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
@@ -69,9 +69,8 @@ try {
       m.presets.push(make(['古文文风', '古典白描'], 'src'), make(['目标正文规则'], 'dst'));
       m.live.preset_settings_openai = '对比度目标';
       Object.assign(m.live, structuredClone(m.presets.at(-1)));
-      // 2.7.1 默认配色为「素」，这里检查跟随酒馆主题
       const st = window.SillyTavern.getContext().extensionSettings;
-      Object.assign(st.presetAtelier || (st.presetAtelier = {}), { theme: 'follow', ui271: true, sutureLayout: 'split' });
+      Object.assign(st.presetAtelier || (st.presetAtelier = {}), { theme: 'su', sutureLayout: 'split' });
       window.__presetAtelier.open('suture');
     });
     await choose(page, '.pa-src-name', '对比度来源');
@@ -96,12 +95,15 @@ try {
     await page.addStyleTag({ content: 'body :is(span,b,strong,small,label,p,div,summary,li,em,h3,h4,code){color:#f4f1ea!important;-webkit-text-fill-color:#f4f1ea!important}' });
     for (const theme of themes) {
       await page.evaluate(theme => {
-        for (const [key, value] of Object.entries({ SmartThemeBlurTintColor: `rgb(${theme.bg.join(',')})`, SmartThemeBodyColor: theme.text, SmartThemeQuoteColor: theme.accent, SmartThemeEmColor: theme.em })) document.body.style.setProperty('--' + key, value);
+        document.body.style.setProperty('--SmartThemeBlurTintColor', '#ff00ff');
+        window.SillyTavern.getContext().extensionSettings.presetAtelier.theme = theme.id;
+        window.__presetAtelier.open('suture');
       }, theme);
-      await page.waitForFunction(theme => {
-        const root = document.getElementById('pa-root');
-        return root.style.getPropertyValue('--pa-tint') === `rgb(${theme.bg.join(', ')})` && root._paThemeSignature.includes(theme.text);
-      }, theme);
+      assert.equal(await page.locator('#pa-root').getAttribute('data-theme'), theme.id);
+      if (theme.line) {
+        assert.equal(await page.locator('#pa-root').evaluate(root => getComputedStyle(root).getPropertyValue('--pa-line-strong').trim()), theme.line);
+        assert.deepEqual(rgb(await page.locator('.pa-sheet').evaluate(el => getComputedStyle(el).backgroundColor)), theme.bg);
+      }
       await page.waitForTimeout(400); // 2.14.0 按钮底色有过渡动画，等它走完再读
       const colors = await page.evaluate(() => {
         const root = document.getElementById('pa-root'), label = root.querySelector('.pa-tc-from .pa-inline-check'), input = label.querySelector('input');
@@ -160,6 +162,7 @@ try {
       window.SillyTavern.getContext().extensionSettings.presetAtelier.theme = 'follow';
       window.__presetAtelier.open('suture');
     });
+    assert.equal(await page.evaluate(() => window.SillyTavern.getContext().extensionSettings.presetAtelier.theme), 'su');
     // 仅关闭预览，不确认缝合；主题变换不能修改预设数据。
     await page.click('.pa-sheet-actions .pa-btn:not(.pa-btn-primary)');
     assert.equal(await page.evaluate(() => window.__saved || 0), 0);
@@ -172,7 +175,7 @@ try {
     await page.waitForTimeout(60);
     assert.equal(await page.evaluate(() => document.getElementById('pa-root')._paThemeSignature === window.__themeHiddenBefore), true, '隐藏后不再测量和重算主题');
     await page.evaluate(() => window.__presetAtelier.open('organize'));
-    await page.waitForFunction(() => document.getElementById('pa-root').style.getPropertyValue('--pa-tint') === 'rgb(249, 241, 228)');
+    assert.equal(await page.locator('#pa-root').getAttribute('data-theme'), 'su');
     assert.deepEqual(errors, []);
     await page.close();
   }

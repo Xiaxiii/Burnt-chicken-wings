@@ -121,6 +121,8 @@ try {
   };
 
   await layout();
+  // 等入场动画结束，避免触摸起点还在移动。
+  await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
   const fixedEdges = await edges();
   assert.ok(await scroller.evaluate(el => el.scrollHeight > el.clientHeight + 400));
   for (const sel of [".pa-br-controls", ".pa-br-list"]) {

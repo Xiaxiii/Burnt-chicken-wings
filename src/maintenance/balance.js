@@ -174,11 +174,10 @@ async function balViaST(url, live, headers = null) {
   if (live.site && !live.secretId && !/^Authorization:/im.test(headers || "")) return null;
   let r;
   try {
-    const s = headers ? { custom_include_headers: headers } : mods.openai?.oai_settings || {};
-    r = await fetch(stUrl("api/backends/chat-completions/status"), {
+    r = await cleanFetch(stUrl("api/backends/chat-completions/status"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
-      body: JSON.stringify({ chat_completion_source: "custom", custom_url: `${url}#`, custom_include_headers: s.custom_include_headers, ...live.secretId ? { secret_id: live.secretId } : {} }),
+      body: JSON.stringify({ chat_completion_source: "custom", custom_url: `${url}#`, custom_include_headers: headers || undefined, ...live.secretId ? { secret_id: live.secretId } : {} }),
       cache: "no-store"
     });
   } catch {

@@ -1,4 +1,4 @@
-// 2.3.8 芽体、菌落：毛玻璃配色；去掉春芽。2.13.0 起顶栏和列表里的分组不做实时模糊（滑动流畅），2.14.0 起底部悬浮胶囊是毛玻璃；文字对比度够；截图。用法同 clean-check.mjs
+// 2.3.8 菌落：毛玻璃配色；去掉春芽。2.13.0 起顶栏和列表里的分组不做实时模糊（滑动流畅），2.14.0 起底部悬浮胶囊是毛玻璃；文字对比度够；截图。用法同 clean-check.mjs
 import { chromium } from "playwright";
 import assert from "node:assert";
 const S = new URL("./shots/", import.meta.url).pathname;
@@ -11,7 +11,11 @@ await page.goto("http://127.0.0.1:8765/test/site/index.html");
 await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
 await page.evaluate(() => window.__presetAtelier.open("more"));
 await page.click('[data-m="look"]');
-for (const id of ["bud", "colony"]) {
+const ids = await page.locator("[data-theme-id]").evaluateAll(nodes => nodes.map(n => n.dataset.themeId));
+assert.deepEqual(ids.slice(0, 4), ["su", "night", "sky", "tea"]);
+assert.ok(!ids.includes("bud") && !ids.includes("follow"));
+{
+  const id = "colony";
   await page.click(`[data-theme-id="${id}"]`);
   await page.waitForTimeout(200);
   await page.screenshot({ path: S + `g-${id}-look.png` });
@@ -39,7 +43,7 @@ for (const id of ["bud", "colony"]) {
   assert.equal(r.top, "none", "顶栏不做实时模糊");
   assert.equal(r.tabs, "none", "2.15.0 底部悬浮胶囊不做实时模糊（手机上滚动时每帧重算），用配色的半透明底");
   assert.equal(r.group, "none", "列表里的分组不做实时模糊");
-  assert.ok(r.shellBg > 10, "油画底 + 芽体/菌落光斑");
+  assert.ok(r.shellBg > 10, "油画底 + 菌落光斑");
   assert.ok(r.contrast >= 4.5, `正文对比度 ${r.contrast}`);
   await page.evaluate(() => window.__presetAtelier.open("more"));
   await page.click('[data-m="look"]');
@@ -55,6 +59,18 @@ assert.equal(await page.evaluate(() => {
   window.__presetAtelier.open("organize");
   return document.getElementById("pa-root").dataset.theme;
 }), "su");
+await page.emulateMedia({ colorScheme: "light" });
+await page.evaluate(() => {
+  const prefs = window.SillyTavern.getContext().extensionSettings.presetAtelier;
+  Object.assign(prefs, { theme: "system", themeLight: "bud" });
+  window.__presetAtelier.open("organize");
+});
+const root = page.locator("#pa-root");
+assert.equal(await root.getAttribute("data-theme"), "su");
+await page.emulateMedia({ colorScheme: "dark" });
+await page.waitForSelector('#pa-root[data-theme="night"]');
+await page.emulateMedia({ colorScheme: "light" });
+await page.waitForSelector('#pa-root[data-theme="su"]');
 assert.deepEqual(errs, []);
 console.log("毛玻璃配色检查全部通过");
 await browser.close();

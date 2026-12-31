@@ -97,12 +97,23 @@ try {
   // 编辑条目弹窗：没改动点窗口外直接关；改过先确认
   await m.locator(`${org} .pa-ghead .pa-gname`).nth(3).tap(); await m.waitForTimeout(250);
   const peek = m.locator(`${org} .pa-gbody .pa-row .pa-name`).first();
+  const tapOutside = async () => {
+    const mask = m.locator('.pa-sheet-mask:not(.pa-out)');
+    const { x, y } = await mask.evaluate(el => {
+      const box = el.querySelector('.pa-sheet').getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top / 2;
+      if (document.elementFromPoint(x, y) !== el) throw new Error('未命中弹窗外的遮罩');
+      return { x, y };
+    });
+    await m.touchscreen.tap(x, y);
+    await m.waitForTimeout(350);
+  };
   await peek.tap(); await m.waitForTimeout(350);
-  await m.touchscreen.tap(195, 40); await m.waitForTimeout(350);
+  await tapOutside();
   assert.equal(await sheets(m), 0, '没改动：点窗口外直接关');
   await peek.tap(); await m.waitForTimeout(350);
   await m.fill('.pa-sheet [data-f=content]', '手机上多写的字');
-  await m.touchscreen.tap(195, 40); await m.waitForTimeout(350);
+  await tapOutside();
   assert.equal(await sheets(m), 2, '改过：点窗口外先确认');
   await m.locator('.pa-sheet-mask:not(.pa-out)').last().locator('.pa-btn', { hasText: '继续编辑' }).tap(); await m.waitForTimeout(350);
   assert.equal(await m.inputValue('.pa-sheet [data-f=content]'), '手机上多写的字', '继续编辑：内容还在');

@@ -1,11 +1,10 @@
-// 外观。默认跟随酒馆主题（自动改为不透明，避免背景透出影响阅读），也可选用内置配色。
-// 1.3.9：「花田」「晴野」为油画感渐变背景，替换原来的豆沙粉、雾霾蓝（沿用原 id，已选的设置不受影响）。
-// 2.3.8：「芽体」「菌落」为清透油画底 + 毛玻璃面板（glass）；去掉「春芽」。
 // 自定义背景图存在本浏览器的 IndexedDB，不写进酒馆设置文件，不影响酒馆加载速度。
 // 2.7.1 「素」为改版后的默认配色：暖灰白底、近黑强调色。2.11.17 去掉「墨」，深色只留夜雾
 var THEMES = [
   { id: "su", name: "素", sub: "暖灰白底，默认", dots: ["#FFFFFF", "#EEEDE8", "#1B1A18"] },
-  { id: "follow", name: "跟随酒馆主题", sub: "使用酒馆的配色" },
+  { id: "night", name: "夜雾", sub: "深色", dots: ["#262a30", "#a9bfae", "#e4e1dc"] },
+  { id: "sky", name: "晴空蓝白", sub: "晴蓝与云白", dots: ["#f2f8ff", "#bad9f6", "#175b99"] },
+  { id: "tea", name: "青茶", sub: "浅青与茶绿", dots: ["#f3f8f2", "#bfdace", "#21634f"] },
   { id: "bean", fg: "#45343f", name: "花田", sub: "粉紫油画渐变", dots: ["#f6e6e6", "#b0607e", "#45343f"], paint: true },
   { id: "mist", fg: "#2f3a46", name: "晴野", sub: "蓝黄油画渐变", dots: ["#f6f2dc", "#4f74a3", "#2f3a46"], paint: true },
   { id: "oat", fg: "#4a3438", name: "秋樱", sub: "粉色花海", dots: ["#f4dcd9", "#b5566a", "#a9b48c"], paint: true },
@@ -13,9 +12,7 @@ var THEMES = [
   { id: "goose", fg: "#3d4540", name: "春和", sub: "粉绿水彩", dots: ["#fbded0", "#d1e5d9", "#bdcdb0"], paint: true },
   { id: "taro", fg: "#4a4160", name: "玫瑰芋泥", sub: "粉紫朦胧水彩", dots: ["#f5e8f3", "#cdbddb", "#9c91b8"], paint: true },
   { id: "dusk", fg: "#1f4a55", name: "日落海岸", sub: "海蓝到橘粉的晚霞", dots: ["#f3e8ab", "#f87078", "#026d81"], paint: true },
-  { id: "bud", fg: "#2f423d", name: "芽体", sub: "青绿珊瑚毛玻璃", dots: ["#a9d5d1", "#f0c9b8", "#657f78"], paint: true, glass: true },
   { id: "colony", fg: "#303f47", name: "菌落", sub: "冷雾蓝紫毛玻璃", dots: ["#b8d4e7", "#d8d0e6", "#667d87"], paint: true, glass: true },
-  { id: "night", name: "夜雾", sub: "深色", dots: ["#262a30", "#a9bfae", "#e4e1dc"] }
 ];
 function readColor(value) {
   if (!value) return null;
@@ -80,29 +77,15 @@ var themeWatcher = null;
 function watchTheme(root) {
   if (themeWatcher?.root === root) return;
   themeWatcher?.stop();
-  let frame = 0, lastKey = "";
-  // 2.7.8 宿主可能反复写入相同的 class、style（同值也会触发观察）；内容没变就不重算配色、不放探针
-  const hostKey = () => [document.documentElement.className, document.documentElement.getAttribute("style"), document.body.className, document.body.getAttribute("style")].join("|");
-  const refresh = (records) => {
-    if (root.hidden || !root.isConnected || frame) return;
-    const key = hostKey();
-    if (Array.isArray(records) && key === lastKey) return;
-    lastKey = key;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      // 2.12.27 关面板淡出的 160ms 里也不重算（面板已经在退场）
-      if (!root.hidden && root.isConnected && !root.classList.contains("pa-closing")) jankTime("跟随酒馆配色", () => applyTheme(root));
-    });
+  const refresh = () => {
+    if (!root.hidden && root.isConnected && !root.classList.contains("pa-closing") && settings().followSystem) applyTheme(root);
   };
-  // 不观察条目、聊天内容或整个 DOM 子树；宿主换主题时只合并处理一次。
-  const observer = new MutationObserver(refresh);
-  for (const node of [document.documentElement, document.body]) observer.observe(node, { attributes: true, attributeFilter: ["class", "style"] });
   // 2.5.8 Safari 13 及更早只有 addListener
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");
   if (media?.addEventListener) media.addEventListener("change", refresh);
   else media?.addListener?.(refresh);
   const stop = () => {
-    observer.disconnect(); cancelAnimationFrame(frame);
+    if (themeWatcher?.root === root) themeWatcher = null;
     if (media?.removeEventListener) media.removeEventListener("change", refresh);
     else media?.removeListener?.(refresh);
   };
@@ -153,25 +136,16 @@ var bgUrl = null;
 // 2.3.7～2.5.7 存的是 theme: "system"，浅色配色记在 themeLight，这里换成新写法。
 function themePrefs() {
   const s = settings();
-  const valid = (id) => THEMES.some((t) => t.id === id);
-  if (s.theme === "system") {
+  const old = s.theme;
+  if (old === "system") {
     s.followSystem = true;
-    s.theme = valid(s.themeLight) && s.themeLight !== "night" ? s.themeLight : "follow";
+    s.theme = s.themeLight === "night" ? "su" : s.themeLight;
     delete s.themeLight;
   }
-  // 2.7.1 改版：原默认的「跟随酒馆主题」换成「素」一次，之后可在「设置」里改回；选过其他配色的不变
-  if (!s.ui271) {
-    if (!s.theme || s.theme === "follow") s.theme = "su";
-    s.ui271 = true;
-    if (typeof saveSettings === "function") saveSettings();
-  }
-  // 2.11.17 去掉「墨」，选过的换成夜雾
-  if (s.theme === "mo") {
-    s.theme = "night";
-    if (typeof saveSettings === "function") saveSettings();
-  }
-  // 1.4.0 去掉了薰衣草、海盐，2.3.8 去掉了春芽，选过的回到默认
-  return { theme: valid(s.theme) ? s.theme : "su", followSystem: s.followSystem === true };
+  if (s.theme === "mo") s.theme = "night";
+  if (!THEMES.some((t) => t.id === s.theme)) s.theme = "su";
+  if (old !== s.theme && typeof saveSettings === "function") saveSettings();
+  return { theme: s.theme, followSystem: s.followSystem === true };
 }
 function systemDark() {
   return !!window.matchMedia?.("(prefers-color-scheme: dark)").matches;
@@ -195,25 +169,12 @@ function applyTheme(root, overrideId) {
   const theme = THEMES.find((t) => t.id === id);
   root.classList.toggle("pa-painted", !!theme?.paint);
   root.classList.toggle("pa-glass", !!theme?.glass);
-  const host = getComputedStyle(document.body);
-  const hostColors = ["--SmartThemeBlurTintColor", "--SmartThemeBodyColor", "--SmartThemeQuoteColor", "--SmartThemeEmColor", "--SmartThemeBorderColor"].map((key) => host.getPropertyValue(key).trim());
-  const signature = JSON.stringify([id, ...(id === "follow" ? hostColors : [])]);
-  if (root._paThemeSignature === signature) return applyBackground(root);
-  root._paThemeSignature = signature;
+  if (root._paThemeSignature === id) return applyBackground(root);
+  root._paThemeSignature = id;
   for (const key of ["text", "dim", "em", "thread", "on-accent", "on-warn", "control-border", "checkmark", "warn", "warn-hue", "ok"]) root.style.removeProperty(`--pa-${key}`);
-  if (id !== "follow") {
-    root.style.removeProperty("--pa-tint");
-    root.style.removeProperty("--pa-input-bg");
-  } else {
-    const tint = readColor(hostColors[0]) || { r: 28, g: 26, b: 30 };
-    root.style.setProperty("--pa-tint", themeRgb(tint));
-    const light = themeLuminance(tint) > .179;
-    root.style.setProperty("--pa-input-bg", light ? "rgba(255, 255, 255, .72)" : "rgba(0, 0, 0, .2)");
-  }
   const cs = getComputedStyle(root);
   const color = (key, fallback) => readColor(cs.getPropertyValue(`--pa-${key}`).trim()) || fallback;
   const base = color("tint", { r: 28, g: 26, b: 30 });
-  // 2.5.7 深色底：样式表据此把「跟随酒馆主题」的卡片、选中底色换成固定的淡层（见 style.css 的 .pa-dark），要在下面算表面颜色之前设好
   root.classList.toggle("pa-dark", themeLuminance(base) <= .179);
   const requestedText = color("text", { r: 230, g: 225, b: 216 }), requestedAccent = color("thread", { r: 224, g: 162, b: 74 });
   const requestedWarn = color("warn", { r: 224, g: 120, b: 74 });
@@ -345,7 +306,7 @@ function themeCards() {
       <label class="pa-hswitch"><span>跟随系统</span><span class="pa-switch"><input type="checkbox" data-follow-system ${followSystem ? "checked" : ""}><i></i></span></label></div>
     ${followSystem ? '<small class="pa-dim pa-look-note">系统为深色时用夜雾</small>' : ""}`;
   const cards = `<div class="pa-themes">${THEMES.map((t) => {
-    const dots = t.dots || ["var(--SmartThemeBlurTintColor, #333)", "var(--SmartThemeQuoteColor, #e0a24a)", "var(--SmartThemeBodyColor, #ddd)"];
+    const dots = t.dots;
     const style = t.dots && !t.paint ? `background:${t.dots[0]};color:${t.dots[2]};border-color:${t.dots[1]}55` : t.paint ? `color:${t.fg || t.dots[2]};border-color:${t.dots[1]}55` : "";
     return `<button type="button" class="pa-theme${t.paint ? ` pa-paint-${t.id}` : ""}" data-theme-id="${t.id}" aria-pressed="${t.id === cur}" title="${esc(t.sub)}" style="${style}">
         <span class="pa-theme-dots">${dots.map((c2) => `<i style="background:${c2}"></i>`).join("")}</span>
@@ -357,7 +318,7 @@ function crossfadeTheme(root) {
   if (!root || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   clearTimeout(root._paXfadeTimer);
   root.classList.add("pa-theme-xfade");
-  root._paXfadeTimer = setTimeout(() => root.classList.remove("pa-theme-xfade"), 420);
+  root._paXfadeTimer = setTimeout(() => root.classList.remove("pa-theme-xfade"), THEME_TRANSITION.ms);
 }
 var activeThemeVt = null;
 var themeFxSeq = 0;
@@ -396,8 +357,7 @@ function switchThemeWithFx(root, applyFn) {
 function bindThemeCards(box, after) {
   box.addEventListener("click", (e) => {
     const b = e.target.closest("[data-theme-id]");
-    if (!b) return;
-    themePrefs();
+    if (!b || b.dataset.themeId === themePrefs().theme) return;
     settings().theme = b.dataset.themeId;
     saveSettings();
     const root = document.getElementById("pa-root");
