@@ -115,7 +115,7 @@ async function auxUseSiteKey(view) {
   if (!list.some((x) => x.id === view.secretId)) throw new Error(`「${view.name}」的密钥在酒馆密钥库中已不存在，请重新填写`);
   const cur = list.find((x) => x.active)?.id || null;
   if (cur === view.secretId) return false;
-  await activateSecret(src.secret, view.secretId, list);
+  await activateSecret(src.secret, view.secretId, { skipPreRead: true });
   auxSwap = { secretKey: src.secret, restore: cur };
   return true;
 }

@@ -273,7 +273,7 @@ function mountAux(page) {
           secretId = tempId;
         }
         if (!secretId) throw new Error("先填密钥");
-        list = await withSiteKey({ source: "custom", secretId, name: f("name").value.trim() || "渠道" }, () => fetchModelList({ source: "custom", url }));
+        list = await withSiteKey({ source: "custom", secretId, name: f("name").value.trim() || "渠道" }, () => fetchModelList({ source: "custom", url, secretId }));
       } catch (err) {
         toast(`获取模型列表失败：${err.message}`, "warning");
         return;

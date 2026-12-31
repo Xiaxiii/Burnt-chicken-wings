@@ -30,25 +30,29 @@ function trashPruneList(raw, now = Date.now(), days = TRASH_DAYS) {
 function emitTrashChanged() {
   try { window.dispatchEvent(new CustomEvent("pa-trash-changed")); } catch {}
 }
+function trashStorageKey() {
+  const u = typeof userHandle === "function" ? userHandle() : "default-user";
+  return u === "default-user" ? TRASH_KEY : `${TRASH_KEY}:${u}`;
+}
 function trashLoad() {
   try {
-    const raw = JSON.parse(localStorage.getItem(TRASH_KEY) || "[]");
+    const raw = JSON.parse(localStorage.getItem(trashStorageKey()) || "[]");
     const { kept, expired } = trashPruneList(raw);
     if (expired.length && typeof trashBlobDel === "function") {
       for (const x of expired) if (x.inIdb) trashBlobDel(x.id);
     }
-    if (kept.length !== (Array.isArray(raw) ? raw.length : 0)) localStorage.setItem(TRASH_KEY, JSON.stringify(kept));
+    if (kept.length !== (Array.isArray(raw) ? raw.length : 0)) localStorage.setItem(trashStorageKey(), JSON.stringify(kept));
     return kept;
   } catch { return []; }
 }
 function trashSave(list) {
   const capped = (Array.isArray(list) ? list : []).slice(0, 80);
   try {
-    localStorage.setItem(TRASH_KEY, JSON.stringify(capped));
+    localStorage.setItem(trashStorageKey(), JSON.stringify(capped));
   } catch {
     // localStorage 满时剥离较旧条目的内联大块数据，优先保留索引与最新项
     const slim = capped.slice(0, 40).map((x, idx) => (idx > 6 && !x.inIdb && x.bytes > 8192 ? { ...x, data: null } : x));
-    try { localStorage.setItem(TRASH_KEY, JSON.stringify(slim)); } catch {}
+    try { localStorage.setItem(trashStorageKey(), JSON.stringify(slim)); } catch {}
   }
   emitTrashChanged();
 }
@@ -2914,16 +2918,18 @@ async function storeKey(source, key, label) {
   if (!secretKey) throw new Error("不支持的连接类型");
   const before = (await readSecretState())[secretKey];
   const prevActive = Array.isArray(before) ? before.find((x) => x.active)?.id || null : null;
-  const id = await mods.secrets.writeSecret(secretKey, key, label);
+  const id = await mods.secrets.writeSecret(secretKey, key, label, { activate: false });
   if (typeof id !== "string" || !id) throw new Error("酒馆没有保存这个密钥，请检查网络或酒馆后台");
   setKeyCopy(id, key);
   if (prevActive && prevActive !== id) await activateSecret(secretKey, prevActive);
   return id;
 }
 // 切换「使用中」的密钥，并确认真的切过去了（酒馆的 rotateSecret 出错时不会报错）
-async function activateSecret(secretKey, id, knownList) {
-  const cur = knownList ?? (await readSecretState())[secretKey];
-  if (Array.isArray(cur) && cur.find((x) => x.active)?.id === id) return;
+async function activateSecret(secretKey, id, { skipPreRead = false } = {}) {
+  if (!skipPreRead) {
+    const cur = (await readSecretState())[secretKey];
+    if (Array.isArray(cur) && cur.some((x) => x.active && x.id === id)) return;
+  }
   if (!await rotateSecretQuiet(secretKey, id)) await mods.secrets.rotateSecret(secretKey, id);
   const after = (await readSecretState())[secretKey];
   if (!Array.isArray(after) || after.find((x) => x.active)?.id !== id) throw new Error("切换密钥没有成功");
@@ -2933,12 +2939,12 @@ async function activateSecret(secretKey, id, knownList) {
 // 这里直接调换密钥的接口，不触发重新加载；需要连接时由调用方自己连。接口不可用时返回 false，改用 rotateSecret
 async function rotateSecretQuiet(secretKey, id) {
   try {
-    const r = await cleanFetch(stUrl("api/secrets/rotate"), {
+    const r = await fetchWithTimeout(stUrl("api/secrets/rotate"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
       body: JSON.stringify({ key: secretKey, id }),
       cache: "no-cache"
-    });
+    }, 8000);
     return r.ok;
   } catch {
     return false;
@@ -2957,37 +2963,27 @@ async function dropKey(source, id) {
 }
 // 2.5.0 取出已保存密钥的全文：先用本浏览器留的那份；没有再问酒馆，酒馆要在 config.yaml 打开 allowKeysExposure 才给。
 // 返回 { value } 拿到了；{ blocked: true } 酒馆不让看；{} 其他原因没拿到
-async function revealSecret(source, id) {
+async function revealSecret(source, id, { signal = null } = {}) {
   const secretKey = SOURCES[source]?.secret;
   if (!secretKey || !id) return {};
   const copy = getKeyCopy(id);
   if (copy) return { value: copy };
-  if (typeof mods.secrets?.findSecret === "function") {
-    try {
-      const v = await mods.secrets.findSecret(secretKey, id);
-      if (typeof v === "string" && v) {
-        setKeyCopy(id, v);
-        return { value: v };
-      }
-    } catch {}
-  }
-  // 旧版没有 findSecret，或者它吞掉了原因：直接问酒馆后台，看是不是被拒绝
   try {
-    const r = await cleanFetch(stUrl("api/secrets/find"), {
+    const r = await fetchWithTimeout(stUrl("api/secrets/find"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
       body: JSON.stringify({ key: secretKey, id }),
       cache: "no-cache"
-    });
+    }, 6000, signal, readSiteJson);
     if (r.ok) {
-      const d = await r.json().catch(() => ({}));
+      const d = r.data;
       if (typeof d?.value === "string" && d.value) {
         setKeyCopy(id, d.value);
         return { value: d.value };
       }
       return {};
     }
-    return { blocked: r.status === 403 || r.status === 401 };
+    return r.status === 403 || r.status === 401 ? { blocked: true } : {};
   } catch {
     return {};
   }
@@ -3084,7 +3080,7 @@ async function applyConnectionNow(site, { connect = true } = {}) {
     const state = await readSecretState();
     const list = state[src.secret];
     if (Array.isArray(list) && list.some((x) => x.id === site.secretId)) {
-      await activateSecret(src.secret, site.secretId, list);
+      if (!list.some((x) => x.active && x.id === site.secretId)) await activateSecret(src.secret, site.secretId, { skipPreRead: true });
     } else if (getLocalKey(site)) {
       const id = await mods.secrets.writeSecret(src.secret, getLocalKey(site), site.name);
       if (typeof id !== "string" || !id) throw new Error("酒馆没有保存这个密钥");
@@ -3126,12 +3122,26 @@ async function applyConnectionNow(site, { connect = true } = {}) {
 }
 // 未保存的连接只在本次页面会话记下拉取结果。
 var liveModelRefresh = null;
+function matchesLiveKey(site, key, live) {
+  if (!site || !key || !live) return false;
+  if ((key.secretId || null) === (live.secretId || null)) return true;
+  return !siteMulti(site) && !key.secretId && (!key.modelsSecretId || key.modelsSecretId === (live.secretId || null));
+}
 function refreshedLiveModelOptions(live) {
   const s = settings();
-  const site = s.sites?.find((x) => x.id === s.activeSiteId);
-  if (sameModelEndpoint(site, live)) {
-    const key = siteMulti(site) && live.secretId ? site.keys.find((k) => k.secretId === live.secretId) : siteKey(site);
-    if (key?.modelsFetched && (key.secretId || null) === live.secretId) return key.models;
+  const active = s.sites?.find((x) => x.id === s.activeSiteId);
+  const pickKey = (site) => (siteMulti(site) && live.secretId ? site.keys.find((k) => k.secretId === live.secretId) : siteKey(site));
+  let site = sameModelEndpoint(active, live) ? active : null;
+  if (!site) {
+    site = (s.sites || []).find((x) => {
+      if (!sameModelEndpoint(x, live)) return false;
+      const k = pickKey(x);
+      return !!(k?.modelsFetched && matchesLiveKey(x, k, live));
+    }) || null;
+  }
+  if (site) {
+    const key = pickKey(site);
+    if (key?.modelsFetched && matchesLiveKey(site, key, live)) return key.models;
   }
   return sameModelConnection(liveModelRefresh, live) ? liveModelRefresh.models : null;
 }
@@ -3165,6 +3175,10 @@ function setLiveModel(model) {
   if (!src || !model) return;
   if (source === "custom") {
     $("#custom_model_id").val(model).trigger("input");
+    if (mods.openai?.oai_settings && mods.openai.oai_settings.custom_model !== model) {
+      mods.openai.oai_settings.custom_model = model;
+      ctx().saveSettingsDebounced?.();
+    }
     const refreshed = refreshedLiveModelOptions(liveConnection());
     if (refreshed) replaceCustomModelOptions(refreshed, model);
     else setSelect("#model_custom_select", model);
@@ -3180,12 +3194,12 @@ async function waitConnect(ms) {
   return waitOnline(Math.max(0, ms - (Date.now() - t0)));
 }
 // 只为本站的密钥和状态接口保留原生 fetch。扩展加载前已被包装时，从同源空白页取回。
+const isNativeSiteFetch = (fn) => typeof fn === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(fn));
 let nativeSiteFetch;
 function cleanFetch(url, options) {
   if (!nativeSiteFetch) {
-    const isNative = (fn) => typeof fn === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(fn));
     const original = window.fetch;
-    if (isNative(original)) {
+    if (isNativeSiteFetch(original)) {
       nativeSiteFetch = original.bind(window);
     } else {
       const frame = document.createElement("iframe");
@@ -3193,7 +3207,7 @@ function cleanFetch(url, options) {
       try {
         document.documentElement.append(frame);
         const fetchFn = frame.contentWindow?.fetch;
-        if (!isNative(fetchFn)) throw new Error("无法获取原生请求接口，请检查其他扩展");
+        if (!isNativeSiteFetch(fetchFn)) throw new Error("无法获取原生请求接口，请检查其他扩展");
         nativeSiteFetch = fetchFn.bind(window);
       } finally {
         frame.remove();
@@ -3203,83 +3217,120 @@ function cleanFetch(url, options) {
   return nativeSiteFetch(url, options);
 }
 
-async function fetchModelList(site) {
-  // 不把其他连接留下的代理、密码或附加请求头发给这个站点。
-  const body = { chat_completion_source: site.source };
-  if (site.source === "custom") body.custom_url = site.url;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  let data;
+async function fetchWithTimeout(url, opts = {}, ms = 15000, parentSignal = null, read = null) {
+  const ac = new AbortController();
+  const onParentAbort = () => ac.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) ac.abort();
+    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = setTimeout(() => ac.abort(), ms);
   try {
-    const r = await cleanFetch(stUrl("api/backends/chat-completions/status"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
-      body: JSON.stringify(body),
-      cache: "no-cache",
-      signal: controller.signal
-    });
-    if (!r.ok) throw new Error(`酒馆返回 ${r.status}`);
-    data = await r.json();
+    const response = await cleanFetch(url, { ...opts, signal: ac.signal });
+    return read ? await read(response) : response;
   } catch (e) {
-    if (controller.signal.aborted) throw new Error("拉取模型列表超时（15 秒），请稍后重试");
-    if (e.name === "SyntaxError") throw new Error("站点未返回模型列表，请检查网址和密钥");
+    if (ac.signal.aborted) {
+      throw new Error(parentSignal?.aborted ? "已取消" : `请求超时（${Math.round(ms / 1000)}秒）`);
+    }
     throw e;
   } finally {
     clearTimeout(timer);
+    if (parentSignal) parentSignal.removeEventListener("abort", onParentAbort);
   }
-  const raw = [data?.data, data?.data?.data, data?.models, data].find(Array.isArray);
-  const list = [...new Set((raw || []).map((m) => typeof m === "string" ? m : m?.id || m?.name).filter((m) => typeof m === "string" && m.trim()))];
-  if (!raw || data?.error && !list.length) throw new Error("站点未返回模型列表，请检查网址和密钥");
-  return list;
+}
+// 超时和取消要覆盖响应正文，避免只收到响应头时一直等下去。
+async function readSiteJson(r) {
+  let data = null;
+  if (r.ok) {
+    try { data = await r.json(); } catch (e) { if (e.name !== "SyntaxError") throw e; }
+  }
+  return { ok: r.ok, status: r.status, data };
+}
+var modelFetchBusy = 0;
+function isModelFetchBusy() {
+  return modelFetchBusy > 0;
+}
+async function fetchModelList(site) {
+  if (site.source === "custom" && /\/chat\/completions\/?$/i.test(String(site.url || "").trim())) {
+    throw new Error("网址不要包含 /chat/completions，请填到 /v1");
+  }
+  const body = { chat_completion_source: site.source };
+  if (site.source === "custom") body.custom_url = site.url;
+  // 缺少酒馆请求头接口且 fetch 已被改写时，沿用旧版隔离请求，仅靠安静切键选择密钥。
+  const isolated = !ctx().getRequestHeaders && !isNativeSiteFetch(window.fetch);
+  if (!isolated && sameModelEndpoint(site, liveConnection())) {
+    const s = mods.openai?.oai_settings || {};
+    if (s.reverse_proxy) {
+      body.reverse_proxy = s.reverse_proxy;
+      body.proxy_password = s.proxy_password;
+    }
+    if (site.source === "custom" && s.custom_include_headers) body.custom_include_headers = s.custom_include_headers;
+  }
+  if (!isolated && site.secretId) body.secret_id = site.secretId;
+  if (!site.secretId && site.source === "custom") {
+    const local = getLocalKey(site);
+    if (local && !/^\s*Authorization\s*:/im.test(body.custom_include_headers || "")) {
+      body.custom_include_headers = [body.custom_include_headers, `Authorization: Bearer ${local}`].filter(Boolean).join("\n");
+    }
+  }
+  modelFetchBusy++;
+  try {
+    const r = await fetchWithTimeout(stUrl("api/backends/chat-completions/status"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
+      body: JSON.stringify(body),
+      cache: "no-cache"
+    }, isolated ? 15000 : 20000, null, readSiteJson);
+    if (!r.ok) throw new Error(`酒馆返回 ${r.status}`);
+    const data = r.data;
+    const raw = [data?.data, data?.data?.data, data?.models, data].find(Array.isArray);
+    const list = [...new Set((raw || []).map((m) => typeof m === "string" ? m : m?.id || m?.name).filter((m) => typeof m === "string" && m.trim()))];
+    if (!raw || data?.error && !list.length) throw new Error("站点未返回模型列表，请检查网址和密钥");
+    return list;
+  } finally {
+    modelFetchBusy--;
+  }
 }
 // 同一批使用相同来源，整批排队，只在最后恢复原密钥。单次请求也走这条队列。
 var siteKeyRequest = Promise.resolve();
-function withSiteKeys(views, fn) {
-  const next = siteKeyRequest.then(() => withSiteKeysNow(views, fn));
+function withSiteKeys(site, keys, fn) {
+  const next = siteKeyRequest.then(() => withSiteKeysNow(site, keys, fn));
   siteKeyRequest = next.catch(() => {});
   return next;
 }
-async function withSiteKey(site, fn) {
-  const [result] = await withSiteKeys([site], fn);
-  if (result.error) throw result.error;
-  return result.value;
+function withSiteKey(site, fn) {
+  return withSiteKeys(site, [site], async (useKey) => {
+    await useKey(site);
+    return fn(site);
+  });
 }
-async function withSiteKeysNow(views, fn) {
-  const secret = SOURCES[views[0]?.source]?.secret;
-  const rotate = secret && mods.secrets?.rotateSecret && views.some((v) => v.secretId);
+async function withSiteKeysNow(site, keys, fn) {
+  const secret = SOURCES[site.source]?.secret;
+  const rotate = secret && mods.secrets?.rotateSecret && keys.some((k) => k.secretId);
   const list = rotate ? (await readSecretState())[secret] : null;
   const active = (items) => Array.isArray(items) ? items.find((x) => x.active)?.id : null;
   const original = active(list);
   let current = original;
-  const results = [];
+  const useKey = async (k) => {
+    const id = k.secretId || original;
+    if (!rotate || !id || current === id) return;
+    if (!Array.isArray(list) || !list.some((x) => x.id === id)) throw new Error(`「${site.name || "站点"}」的密钥在酒馆密钥库中已不存在，请重新填写`);
+    await activateSecret(secret, id, { skipPreRead: true });
+    current = id;
+  };
   try {
-    for (const view of views) {
-      try {
-        const id = view.secretId || original;
-        if (rotate && id) {
-          if (!Array.isArray(list) || !list.some((x) => x.id === id)) throw new Error(`「${view.name || "站点"}」的密钥在酒馆密钥库中已不存在，请重新填写`);
-          if (current !== id) {
-            await activateSecret(secret, id, mods.secrets.secret_state[secret]);
-            current = id;
-          }
-        }
-        results.push({ value: await fn(view) });
-      } catch (error) {
-        results.push({ error });
-      }
-    }
+    return await fn(useKey);
   } finally {
     if (original && current !== original) {
       try {
         // 请求期间用户可能手动换了密钥，不能覆盖他的选择。
         const fresh = (await readSecretState())[secret];
-        if (active(fresh) === current) await activateSecret(secret, original, fresh);
+        if (active(fresh) === current) await activateSecret(secret, original, { skipPreRead: true });
       } catch (e) {
         toast(`没能切回原来在用的密钥，请到酒馆的 API 设置里检查：${e.message}`, "error");
       }
     }
   }
-  return results;
 }
 async function waitOnline(ms) {
   const t0 = Date.now();
@@ -3342,7 +3393,7 @@ function tx(store, mode, fn) {
 }
 async function trashBlobPut(id, data) {
   try {
-    await tx("trash", "readwrite", (s) => s.put({ id, data, at: Date.now() }));
+    await tx("trash", "readwrite", (s) => s.put({ id, user: userHandle(), data, at: Date.now() }));
     return true;
   } catch {
     return false;
@@ -3351,16 +3402,33 @@ async function trashBlobPut(id, data) {
 async function trashBlobGet(id) {
   try {
     const rec = await tx("trash", "readonly", (s) => s.get(id));
-    return rec ? rec.data : null;
+    return rec && backupMine(rec) ? rec.data ?? null : null;
   } catch {
     return null;
   }
 }
 async function trashBlobDel(id) {
-  try { await tx("trash", "readwrite", (s) => s.delete(id)); } catch {}
+  try {
+    await tx("trash", "readwrite", (s) => {
+      const req = s.get(id);
+      req.onsuccess = () => { if (req.result && backupMine(req.result)) s.delete(id); };
+    });
+  } catch {}
 }
 async function trashBlobClear() {
-  try { await tx("trash", "readwrite", (s) => s.clear()); } catch {}
+  const u = userHandle();
+  try {
+    await tx("trash", "readwrite", (s) => {
+      const req = s.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const rec = cursor.value;
+        if ((rec.user || "default-user") === u) cursor.delete();
+        cursor.continue();
+      };
+    });
+  } catch {}
 }
 // 旧版没有记账号的备份，只给默认账号看
 function backupMine(b) {
@@ -4125,7 +4193,7 @@ var PROVIDERS = [
   {
     id: "baibaoku", name: "柏宝库（后端）", repo: "baibai-git/baibaoku", reviewed: ["0.6.4"], backendOnly: true,
     probe: async () => {
-      const r = await fetchWithTimeout(stUrl("api/plugins/baibaoku/v1/status"), { headers: ctx().getRequestHeaders?.() || {} });
+      const r = await fetchWithTimeout(stUrl("api/plugins/baibaoku/v1/status"), { cache: "no-store", headers: ctx().getRequestHeaders?.() || {} }, 3000);
       if (!r.ok) return { ok: false, status: r.status };
       const j = await r.json().catch(() => null);
       return { ok: !!j?.data?.installed, version: j?.data?.version || null };
@@ -4141,7 +4209,7 @@ var PROVIDERS = [
     match: (x) => x.manifest?.display_name === "鸡尾酒+" || /^cocktail-plus$/i.test(x.base),
     running: () => !!globalThis.__cocktailPlusLoaded,
     probe: async () => {
-      const r = await fetchWithTimeout(stUrl("api/plugins/cocktail-plus/probe"), { method: "POST", headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} }, body: "{}" });
+      const r = await fetchWithTimeout(stUrl("api/plugins/cocktail-plus/probe"), { cache: "no-store", method: "POST", headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} }, body: "{}" }, 3000);
       if (!r.ok) return { ok: false, status: r.status };
       const j = await r.json().catch(() => null);
       return { ok: !!j?.ok, version: j?.version || null, earlyBridge: j?.earlyBridge ?? null };
@@ -4172,15 +4240,6 @@ function providerAreas() {
     cocktail: { charList: so ? !!(so.enabled && so.prefetchEnabled) : null, render: null, writes: null },
     cocktailPlus: { settingsRead: null, charList: null, extPreload: null, writes: null }
   };
-}
-async function fetchWithTimeout(url, init = {}, ms = 3000) {
-  const ac = typeof AbortController === "function" ? new AbortController() : null;
-  const t = ac ? setTimeout(() => ac.abort(), ms) : null;
-  try {
-    return await fetch(url, { cache: "no-store", ...init, signal: ac?.signal });
-  } finally {
-    if (t) clearTimeout(t);
-  }
 }
 async function discoverExtensions() {
   const r = await fetch(stUrl("api/extensions/discover"), { headers: ctx().getRequestHeaders?.() || {} });
@@ -7829,18 +7888,39 @@ var replyAutoFixed = null;
 var replyAutoFixPending = false;
 // 这一轮被手动停止过（停止和结束两个事件谁先到都不改）
 var replyAutoFixStopped = false;
-function scheduleReplyAutoFix() {
-  if (!replyAutoFixPending) return;
+var replyGenEpoch = 0;
+var replyAutoFixTimer = 0;
+var replyAutoFixChatKey = "";
+var replyAutoFixDoneSnap = null;
+var replyPreGen = null;
+function resetReplyAutoFix() {
+  replyGenEpoch++;
+  clearTimeout(replyAutoFixTimer);
   replyAutoFixPending = false;
-  if (!replyGuardConfig()?.autoFix) return;
-  // 等酒馆和其他扩展处理完这条消息（渲染、保存）再改
-  setTimeout(async () => {
+  replyPreGen = null;
+  replyAutoFixDoneSnap = null;
+}
+function scheduleReplyAutoFix(delay) {
+  if (!replyAutoFixPending || !replyGuardConfig()?.autoFix) return;
+  clearTimeout(replyAutoFixTimer);
+  const epoch = replyGenEpoch;
+  const valid = () => epoch === replyGenEpoch && !replyAutoFixStopped && replyChatKey() === replyAutoFixChatKey;
+  replyAutoFixTimer = setTimeout(async () => {
+    if (!valid() || !replyAutoFixPending) return;
     try {
       await refreshReplyWorld();
+      if (!valid() || !replyAutoFixPending) return;
       const found = jankTime("生成结束：自动修正检查", () => {
         const config = replyGuardConfig();
         const latest = latestReplyForCheck(ctx().chat);
-        if (!config?.autoFix || !latest || replyAutoFixStopped) return null;
+        if (!config?.autoFix || !latest) return null;
+        const snap = replyMessageSnapshot(latest.index);
+        // 流式终稿可能还没写入。重生成相同文本时也要识别新消息对象。
+        if (latest.message === replyPreGen?.message && snap === replyPreGen.snapshot) return null;
+        if (snap === replyAutoFixDoneSnap) return null;
+        replyAutoFixPending = false;
+        replyAutoFixDoneSnap = snap;
+        replyPreGen = null;
         const { rules } = replyRulesInUse(config);
         const reasoning = latest.message.extra?.reasoning;
         const layout = replyLayoutLazy(ctx().chat, latest.index, rules);
@@ -7854,13 +7934,14 @@ function scheduleReplyAutoFix() {
       if (!found) return;
       const { latest, report, plan } = found;
       const undo = await applyReplyFix(latest.index, plan, replyMessageSnapshot(latest.index));
+      if (!valid()) return;
       replyAutoFixed = { snapshot: undo.snapshot, report, undo, steps: plan.steps };
       const left = plan.after.issues.length;
       toast(`已自动修正这条回复：${plan.steps.join("；")}${left ? `。还有 ${left} 个问题要手动处理` : ""}。可在「检查 → 回复」里撤销`, left ? "warning" : "success");
     } catch (e) {
       console.warn("[焦香鸡翅] 自动修正失败", e);
     }
-  }, 300);
+  }, delay);
 }
 // 这条回复是不是刚被自动修正过、之后没再变
 function replyAutoFixFor(index) {
@@ -7908,23 +7989,44 @@ function bindReplyGuard(on, events) {
   on(events.GENERATION_AFTER_COMMANDS, prepareReplyGuard);
   on(events.GENERATION_AFTER_COMMANDS, (type, _options, dryRun) => {
     if (dryRun) return;
+    resetReplyAutoFix();
+    replyAutoFixChatKey = replyChatKey();
+    const latest = latestReplyForCheck(ctx().chat);
+    if (latest) replyPreGen = { message: latest.message, snapshot: replyMessageSnapshot(latest.index) };
     replyAutoFixPending = !["quiet", "impersonate", "first_message", "continue"].includes(type);
     replyAutoFixStopped = false;
   });
-  on(events.GENERATION_ENDED, scheduleReplyAutoFix);
-  // 手动停止的回复不完整，不自动改
-  on(events.GENERATION_STOPPED, () => { replyAutoFixPending = false; replyAutoFixStopped = true; });
-  on(events.CHAT_CHANGED, () => { replyAutoFixPending = false; replyAutoFixed = null; });
+  on(events.GENERATION_ENDED, () => scheduleReplyAutoFix(300));
+  if (events.CHARACTER_MESSAGE_RENDERED) on(events.CHARACTER_MESSAGE_RENDERED, () => scheduleReplyAutoFix(120));
+  on(events.GENERATION_STOPPED, () => { resetReplyAutoFix(); replyAutoFixStopped = true; });
+  on(events.CHAT_CHANGED, () => { resetReplyAutoFix(); replyAutoFixed = null; });
+  on(events.PRESET_CHANGED, resetReplyAutoFix);
+  on(events.GENERATION_STARTED, (_type, _options, dryRun) => { if (!dryRun) resetReplyAutoFix(); });
+  cleanups.push(resetReplyAutoFix);
   for (const ev of [events.CHAT_CHANGED, events.WORLDINFO_UPDATED, events.WORLDINFO_SETTINGS_UPDATED, events.CHARACTER_EDITED]) on(ev, markReplyWorldDirty);
   for (const ev of [events.CHAT_CHANGED, events.PRESET_CHANGED, events.GENERATION_STARTED, events.GENERATION_ENDED, events.GENERATION_STOPPED]) on(ev, clearReplyGuard);
   cleanups.push(clearReplyGuard);
 }
 
 // 修正标签：确认后改写这一楼的原文（及推理字段），保留修正前内容供撤销。
+function replyChatKey(c = ctx()) {
+  try {
+    const cid = String(c.getCurrentChatId?.() || c.chatId || "");
+    if (!cid) return "";
+    const actor = c.groupId != null
+      ? `g:${c.groupId}`
+      : c.characterId != null
+        ? `c:${c.characters?.[Number(c.characterId)]?.avatar ?? c.characterId}`
+        : "none";
+    return `${actor}\u0001${cid}`;
+  } catch {
+    return "";
+  }
+}
 function replyMessageSnapshot(index) {
   const c = ctx(), m = c.chat?.[index];
   if (!m) return null;
-  return JSON.stringify([String(c.getCurrentChatId?.() || c.chatId || ""), index, m.swipe_id ?? null, m.mes, m.extra?.reasoning ?? null]);
+  return JSON.stringify([replyChatKey(c), index, m.swipe_id ?? null, m.mes, m.extra?.reasoning ?? null]);
 }
 async function writeReplyMessage(index, mes, reasoning) {
   const c = ctx(), m = c.chat[index];
@@ -7934,7 +8036,10 @@ async function writeReplyMessage(index, mes, reasoning) {
     m.extra = m.extra || {};
     m.extra.reasoning = reasoning;
     const info = Array.isArray(m.swipe_info) && Number.isInteger(m.swipe_id) ? m.swipe_info[m.swipe_id] : null;
-    if (info?.extra) info.extra.reasoning = reasoning;
+    if (info) {
+      info.extra = info.extra || {};
+      info.extra.reasoning = reasoning;
+    }
   }
   c.updateMessageBlock?.(index, m);
   const ev = c.eventTypes || c.event_types;
@@ -8030,6 +8135,8 @@ var semanticReviewResults = new Map();
 var semanticReviewSeen = new Set();
 var semanticMainGenerating = false;
 var semanticAutoPending = false;
+var semanticPreGenSnap = null;
+var semanticAutoTimer = 0;
 function semanticReviewAvailable(c = ctx()) {
   const svc = typeof c.ChatCompletionService?.presetToGeneratePayload === "function" && typeof c.ChatCompletionService?.sendRequest === "function";
   // 2.11.23 副 API 选了站点时，主 API 是什么连接都可以
@@ -8097,17 +8204,19 @@ async function reviewReplySemantics(text, { signal, identity = null, rules = rep
     if (semanticReviewJob === job) semanticReviewJob = null;
   }
 }
-function scheduleSemanticReview() {
-  if (!semanticAutoPending) return;
-  semanticAutoPending = false;
+function scheduleSemanticReview(waitForReply) {
+  if (!semanticAutoPending || semanticMainGenerating) return;
   const c = ctx(), config = replyGuardConfig(), latest = latestReplyForCheck(c.chat);
+  const identity = semanticReplyIdentity(latest);
+  if (waitForReply && (!latest || identity === semanticPreGenSnap || !latest.message.mes.trim())) return;
+  semanticAutoPending = false;
   if (!config?.semanticAfterReply || !latest || !semanticReviewAvailable(c)) return;
-  const identity = semanticReplyIdentity(latest), text = latest.message.mes;
+  const text = latest.message.mes;
   if (semanticReviewSeen.has(identity) || text.length > SEMANTIC_REVIEW_LIMIT || !text.trim()) return;
-  semanticReviewSeen.add(identity);
-  while (semanticReviewSeen.size > 40) semanticReviewSeen.delete(semanticReviewSeen.values().next().value);
-  setTimeout(async () => {
+  semanticAutoTimer = setTimeout(async () => {
     if (identity !== semanticReplyIdentity() || semanticMainGenerating || !replyGuardConfig()?.semanticAfterReply) return;
+    semanticReviewSeen.add(identity);
+    while (semanticReviewSeen.size > 40) semanticReviewSeen.delete(semanticReviewSeen.values().next().value);
     try {
       const report = await reviewReplySemantics(text, { identity });
       if (report.verdict === "suspected") toast("语义审查发现疑似内部分析，可在「检查 → 回复」的 AI 语义审查中查看；请人工确认", "warning");
@@ -8115,16 +8224,24 @@ function scheduleSemanticReview() {
   }, 0);
 }
 function bindSemanticReview(on, events) {
-  on(events.GENERATION_STARTED, (type, options, dryRun) => { if (!dryRun) { semanticMainGenerating = false; semanticAutoPending = false; cancelSemanticReview(); } });
+  const reset = () => {
+    clearTimeout(semanticAutoTimer);
+    semanticMainGenerating = false;
+    semanticAutoPending = false;
+    cancelSemanticReview();
+  };
+  on(events.GENERATION_STARTED, (type, options, dryRun) => { if (!dryRun) reset(); });
   on(events.GENERATION_AFTER_COMMANDS, (type, options, dryRun) => {
     if (dryRun) return;
+    clearTimeout(semanticAutoTimer);
+    semanticPreGenSnap = semanticReplyIdentity();
     semanticMainGenerating = ctx().onlineStatus !== "no_connection";
     semanticAutoPending = semanticMainGenerating && !["quiet", "impersonate", "first_message", "continue"].includes(type);
   });
-  on(events.GENERATION_ENDED, () => { semanticMainGenerating = false; scheduleSemanticReview(); });
-  on(events.GENERATION_STOPPED, () => { semanticMainGenerating = false; semanticAutoPending = false; cancelSemanticReview(); });
-  for (const event of [events.CHAT_CHANGED, events.PRESET_CHANGED]) on(event, () => { semanticMainGenerating = false; semanticAutoPending = false; cancelSemanticReview(); });
-  cleanups.push(() => { cancelSemanticReview(); semanticReviewResults.clear(); semanticReviewSeen.clear(); });
+  on(events.GENERATION_ENDED, () => { semanticMainGenerating = false; scheduleSemanticReview(!!events.CHARACTER_MESSAGE_RENDERED); });
+  if (events.CHARACTER_MESSAGE_RENDERED) on(events.CHARACTER_MESSAGE_RENDERED, () => scheduleSemanticReview(true));
+  for (const event of [events.GENERATION_STOPPED, events.CHAT_CHANGED, events.PRESET_CHANGED]) on(event, reset);
+  cleanups.push(() => { reset(); semanticReviewResults.clear(); semanticReviewSeen.clear(); });
 }
 
 // src/maintenance/auxapi.js
@@ -8245,7 +8362,7 @@ async function auxUseSiteKey(view) {
   if (!list.some((x) => x.id === view.secretId)) throw new Error(`「${view.name}」的密钥在酒馆密钥库中已不存在，请重新填写`);
   const cur = list.find((x) => x.active)?.id || null;
   if (cur === view.secretId) return false;
-  await activateSecret(src.secret, view.secretId, list);
+  await activateSecret(src.secret, view.secretId, { skipPreRead: true });
   auxSwap = { secretKey: src.secret, restore: cur };
   return true;
 }
@@ -8319,7 +8436,10 @@ function bindAuxApi(on, events) {
 // 支持：中转站（OneAPI / NewAPI 的 /dashboard/billing 接口）、OpenRouter、DeepSeek。
 // 用量按相邻两次记录相减：有累计用量的用累计用量，只有余额的取余额下降部分，充值不计入。
 // 2.11.12 all：正在「查全部站点」时，还没查完的连接（balIdent）；siteErr：查全部站点时失败的连接及原因
-var BAL = { busy: false, err: "", listeners: new Set(), all: null, siteErr: new Map() };
+var BAL = { busy: false, err: "", listeners: new Set(), all: null, siteErr: new Map(),
+  abort: null, batchExposureBlocked: false, batchExposureProbe: null, batchCorsOrigins: null };
+var balCorsProxyOff = false;
+var balRecCache = new Map();
 const BAL_KEEP = 7 * 864e5;
 const BAL_MAX = 400;
 // 2.9.1 余额显示可关：关掉后连接页不显示余额、不自动查询
@@ -8330,8 +8450,8 @@ function balSupported(source) {
   return source === "custom" || source === "openrouter" || source === "deepseek";
 }
 // 一条连接一份记录：类型 + 网址 + 密钥编号。2.11.4 站点填了系统访问令牌时查的是账户余额，同一站点的各个密钥共用一份：类型 + 站点 + 用户 ID
-function balIdent(live = liveConnection()) {
-  const acct = balAcctOf(live);
+function balIdent(live = liveConnection(), siteOpt = null) {
+  const acct = balAcctOf(live, siteOpt);
   if (acct) return [live.source, balOrigin(live.url), `acct:${acct.uid || ""}`].join("\u0001");
   return [live.source, (live.url || "").replace(/\/+$/, ""), live.secretId || ""].join("\u0001");
 }
@@ -8341,20 +8461,37 @@ function balOrigin(url) {
 // 2.11.4 账户余额：NewAPI / OneAPI 站点「个人设置」里生成的系统访问令牌，加上用户 ID。
 // 2.11.6 令牌存进酒馆密钥库（与中转站密钥同类，标签注明「系统访问令牌」），站点上只记编号，换设备、换浏览器都能用。
 // 酒馆版本较旧、没有密钥库时，仍只存在本浏览器（acct.localId）
-function balAcctOf(live = liveConnection()) {
+function balAcctOf(live = liveConnection(), siteOpt = null) {
   if (live?.source !== "custom") return null;
-  const site = balSiteOf(live);
+  const site = siteOpt || balSiteOf(live);
   return site?.acct && (site.acct.secretId || balAcctLocal(site)) ? site.acct : null;
 }
 function balAcctLocal(site) {
   return site?.acct ? getLocalKey({ id: `${site.id}.acct`, localId: site.acct.localId || `${site.id}.acct` }) : null;
 }
 // { value } 拿到令牌全文；{ secretId } 只有密钥库编号（酒馆不让读回时，查询经酒馆后台转发，令牌不出酒馆）
-async function balAcctToken(site) {
+// 三个 worker 共用首次权限探测。其余 worker 只等待权限结果，不共用密钥。
+async function balReveal(source, id, signal) {
+  if (!signal || getKeyCopy(id)) return revealSecret(source, id, { signal });
+  if (!BAL.batchExposureProbe) {
+    const first = revealSecret(source, id, { signal });
+    BAL.batchExposureProbe = first.then((res) => {
+      if (BAL.abort?.signal === signal) BAL.batchExposureBlocked = !!res.blocked;
+    });
+    return first;
+  }
+  await BAL.batchExposureProbe;
+  if (signal.aborted) throw new Error("已取消");
+  if (BAL.batchExposureBlocked) return { blocked: true };
+  const res = await revealSecret(source, id, { signal });
+  if (res.blocked && !signal.aborted) BAL.batchExposureBlocked = true;
+  return res;
+}
+async function balAcctToken(site, signal = null) {
   const a = site?.acct;
   if (!a) return {};
   if (a.secretId) {
-    const got = await revealSecret("custom", a.secretId);
+    const got = await balReveal("custom", a.secretId, signal);
     return got.value ? { value: got.value, secretId: a.secretId } : { secretId: a.secretId };
   }
   const v = balAcctLocal(site);
@@ -8409,19 +8546,28 @@ function balAcctUpload() {
 function balStoreKey(id) {
   return `presetAtelier:balance:${userHandle()}:${id}`;
 }
-function balRecords(live = liveConnection()) {
+function balRecords(live = liveConnection(), siteOpt = null) {
   try {
-    const v = JSON.parse(localStorage.getItem(balStoreKey(balIdent(live))) || "[]");
-    return Array.isArray(v) ? v : [];
+    const sk = balStoreKey(balIdent(live, siteOpt));
+    const raw = localStorage.getItem(sk) || "";
+    const hit = balRecCache.get(sk);
+    if (hit && hit.raw === raw) return hit.list;
+    const v = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(v) ? v : [];
+    balRecCache.set(sk, { raw, list });
+    return list;
   } catch {
     return [];
   }
 }
-function balSave(live, list) {
+function balSave(live, list, siteOpt = null) {
   const cut = Date.now() - BAL_KEEP;
   const keep = list.filter((r) => r.t >= cut).slice(-BAL_MAX);
   try {
-    localStorage.setItem(balStoreKey(balIdent(live)), JSON.stringify(keep));
+    const sk = balStoreKey(balIdent(live, siteOpt));
+    const raw = JSON.stringify(keep);
+    localStorage.setItem(sk, raw);
+    balRecCache.set(sk, { raw, list: keep });
   } catch {}
 }
 // 2.11.3 余额记录随站点导出、导入。site：{ source, url }；secretId：这把密钥在酒馆密钥库里的编号
@@ -8464,9 +8610,9 @@ function onBalance(fn) {
   BAL.listeners.add(fn);
   return () => BAL.listeners.delete(fn);
 }
-function balEmit(kind) {
+function balEmit(kind, meta = null) {
   for (const fn of BAL.listeners) {
-    try { fn(kind); } catch {}
+    try { fn(kind, meta); } catch {}
   }
 }
 // 站点某个密钥只存在本浏览器里时的全文（旧版酒馆没有密钥库）
@@ -8486,110 +8632,142 @@ async function balKey(live) {
 // 2.8.8 浏览器拦下（跨域）时，中转站经酒馆后台查询：借用酒馆拉取模型列表的接口（/status），
 // 网址末尾加「#」，酒馆拼上的「/models」落在 # 之后不发出，请求的就是余额接口本身；secret_id 指定用当前连接的密钥。
 // 酒馆收到站点的非 2xx 时只回 { error: true }，看不到状态码，按「站点返回错误」处理。返回 null 表示这条路走不通
-async function balViaST(url, live, headers = null) {
+async function balViaST(url, live, headers = null, signal = null, ms = 8000) {
   // 2.11.12 查的不是当前连接（live.site）又没有密钥库编号时，酒馆会用当前连接的密钥，不能发给别的站点；附加请求头自带令牌时除外
   if (live.site && !live.secretId && !/^Authorization:/im.test(headers || "")) return null;
   let r;
   try {
-    r = await cleanFetch(stUrl("api/backends/chat-completions/status"), {
+    r = await fetchWithTimeout(stUrl("api/backends/chat-completions/status"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
       body: JSON.stringify({ chat_completion_source: "custom", custom_url: `${url}#`, custom_include_headers: headers || undefined, ...live.secretId ? { secret_id: live.secretId } : {} }),
       cache: "no-store"
-    });
-  } catch {
+    }, ms, signal, readSiteJson);
+  } catch (e) {
+    if (signal?.aborted) throw e;
     return null;
   }
   if (!r.ok) return null;
-  const d = await r.json().catch(() => null);
+  const d = r.data;
   if (!d || d.error === true) return { failed: true };
   return { data: d };
 }
 // 先直接请求；浏览器拦下（跨域）时，中转站经酒馆后台查询，其他再试酒馆的转发（config.yaml 打开 enableCorsProxy 才有）
-async function balFetch(url, key, live = null) {
-  // 读不到密钥全文（allowKeysExposure 为 false）时，中转站只走酒馆后台，密钥不出酒馆
-  if (!key) {
-    const via = live?.source === "custom" ? await balViaST(url, live) : null;
-    if (via?.data) return via.data;
-    throw new Error(via?.failed ? "站点返回错误（经酒馆转发）" : live?.site ? "取不到这个站点的密钥" : "取不到当前连接的密钥");
-  }
+const balCorsError = "请求被浏览器拦截（站点不允许跨域）；可在酒馆 config.yaml 打开 enableCorsProxy 后重试";
+function balBudget(signal, deadline, ms) {
+  if (signal?.aborted) throw new Error("已取消");
+  const left = deadline - Date.now();
+  if (left <= 0) throw new Error("查询超时");
+  return Math.min(ms, left);
+}
+async function balFetch(url, key, live = null, signal = null, route = {}) {
+  const budget = (ms) => balBudget(signal, route.deadline ?? Infinity, ms);
+  const origin = balOrigin(url);
+  const cors = signal && signal === BAL.abort?.signal ? BAL.batchCorsOrigins : null;
   const opt = { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }, cache: "no-store" };
   let r;
-  try {
-    r = await fetch(url, opt);
-  } catch {
-    if (live?.source === "custom") {
-      const via = await balViaST(url, live);
-      if (via?.data) return via.data;
-      if (via?.failed) throw new Error("站点返回错误（经酒馆转发）");
-    }
+  const skipDirect = live?.source === "custom" && !route.direct && cors?.has(origin);
+  const direct = async () => {
+    const ms = budget(6000);
     try {
-      r = await fetch(stUrl("proxy/" + url), opt);
-    } catch {
+      const response = await fetchWithTimeout(url, opt, ms, signal, readSiteJson);
+      route.direct = true;
+      return response;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      route.direct = false;
+      cors?.add(origin);
+    }
+  };
+  if (key && !skipDirect) r = await direct();
+  if (!r && live?.source === "custom") {
+    const via = await balViaST(url, live, null, signal, budget(8000));
+    if (via?.data) return via.data;
+    if (via?.failed) {
+      // 同源的不同密钥可能有不同权限。转发失败时给尚未直连的分组一次机会。
+      if (skipDirect && key && route.direct == null) r = await direct();
+      if (!r) throw new Error("站点返回错误（经酒馆转发）");
+    }
+  }
+  if (!r) {
+    if (!key) throw new Error(live?.site ? "取不到这个站点的密钥" : "取不到当前连接的密钥");
+    if (balCorsProxyOff) throw new Error(balCorsError);
+    const ms = budget(8000);
+    try {
+      r = await fetchWithTimeout(stUrl("proxy/" + url), opt, ms, signal, readSiteJson);
+    } catch (e) {
+      if (signal?.aborted) throw e;
       throw new Error("请求被浏览器拦截（站点不允许跨域）");
     }
-    if (r.status === 404) throw new Error("请求被浏览器拦截（站点不允许跨域）；可在酒馆 config.yaml 打开 enableCorsProxy 后重试");
+    if (r.status === 404) {
+      balCorsProxyOff = true;
+      throw new Error(balCorsError);
+    }
   }
   if (r.status === 401 || r.status === 403) throw new Error("密钥无效或无权查询余额");
   if (!r.ok) throw new Error(`站点返回 ${r.status}`);
-  const d = await r.json().catch(() => null);
+  const d = r.data;
   if (!d) throw new Error("站点返回的不是余额数据");
   return d;
 }
 const balNum = (v) => typeof v === "number" && isFinite(v) ? v : typeof v === "string" && v.trim() && isFinite(+v) ? +v : null;
 // 中转站：/v1/dashboard/billing/subscription 给额度上限，/v1/dashboard/billing/usage 给累计用量（单位：美分）
-async function balRelay(base, key, live = null) {
+async function balRelay(base, key, live = null, signal = null) {
+  const deadline = Date.now() + 15000;
+  const route = { deadline };
+  const get = (url) => balFetch(url, key, live, signal, route);
   const u = new URL(base);
   const path = u.pathname.replace(/\/+$/, "");
   const roots = [...new Set([u.origin + path, u.origin + "/v1", u.origin])];
   let lastErr = null;
   for (const root of roots) {
     try {
-      const sub = await balFetch(`${root}/dashboard/billing/subscription`, key, live);
+      const sub = await get(`${root}/dashboard/billing/subscription`);
       const hard = balNum(sub.hard_limit_usd ?? sub.system_hard_limit_usd);
       if (hard == null) throw new Error("站点没有余额接口");
       const end = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
       const start = new Date(Date.now() - 99 * 864e5).toISOString().slice(0, 10);
       let used = null;
       try {
-        const us = await balFetch(`${root}/dashboard/billing/usage?start_date=${start}&end_date=${end}`, key, live);
+        const us = await get(`${root}/dashboard/billing/usage?start_date=${start}&end_date=${end}`);
         const cents = balNum(us.total_usage);
         if (cents != null) used = cents / 100;
-      } catch {}
+      } catch { balBudget(signal, deadline, 0); }
       // 不限额度的令牌，上限是一个极大的数
       if (hard >= 1e7) return { bal: null, used, cur: "$", unlimited: true };
       return { bal: used != null ? hard - used : hard, used, cur: "$" };
     } catch (e) {
       lastErr = e;
       // 一个地址被拦截（如该路径 404 时不带跨域头），其余地址照样试
-      if (/无效/.test(e.message)) break;
+      balBudget(signal, deadline, 0);
+      if (/无效/.test(e.message) || /经酒馆转发/.test(e.message) && (root.includes("/v1") || root === u.origin)) break;
     }
   }
   // 2.9.3 没有 /dashboard/billing 的 NewAPI 站点：再试令牌用量接口 /api/usage/token（额度单位按站点的 quota_per_unit 折算，默认 500000 = $1）
   try {
-    const d = (await balFetch(`${u.origin}/api/usage/token`, key, live))?.data;
+    const d = (await get(`${u.origin}/api/usage/token`))?.data;
     const left = balNum(d?.total_available), spent = balNum(d?.total_used);
     if (left != null || d?.unlimited_quota) {
       let per = 5e5;
-      try { per = balNum((await balFetch(`${u.origin}/api/status`, key, live))?.data?.quota_per_unit) || per; } catch {}
+      try { per = balNum((await get(`${u.origin}/api/status`))?.data?.quota_per_unit) || per; } catch { balBudget(signal, deadline, 0); }
       const used = spent != null ? spent / per : null;
       if (d.unlimited_quota) return { bal: null, used, cur: "$", unlimited: true };
       return { bal: left / per, used, cur: "$" };
     }
-  } catch {}
+  } catch { balBudget(signal, deadline, 0); }
   if (/经酒馆转发/.test(lastErr?.message || "")) throw new Error(key ? "浏览器拦截了直接请求（站点不允许跨域），经酒馆转发也未查到余额" : "经酒馆转发查询，站点未返回余额");
   throw lastErr && !/站点返回 404/.test(lastErr.message) ? lastErr : new Error("站点没有余额接口（仅支持 OneAPI / NewAPI 类中转站）");
 }
-async function balQueryRaw(live, key) {
+async function balQueryRaw(live, key, signal) {
   if (live.source === "openrouter") {
-    const d = (await balFetch("https://openrouter.ai/api/v1/credits", key)).data || {};
+    const d = (await balFetch("https://openrouter.ai/api/v1/credits", key, live, signal)).data || {};
     const total = balNum(d.total_credits);
     const used = balNum(d.total_usage);
     if (total == null) throw new Error("OpenRouter 没有返回余额");
     return { bal: total - (used || 0), used, cur: "$" };
   }
   if (live.source === "deepseek") {
-    const d = await balFetch("https://api.deepseek.com/user/balance", key);
+    const d = await balFetch("https://api.deepseek.com/user/balance", key, live, signal);
     const info = (d.balance_infos || []).find((x) => x.currency === "CNY") || (d.balance_infos || [])[0];
     const bal = balNum(info?.total_balance);
     if (bal == null) throw new Error("DeepSeek 没有返回余额");
@@ -8597,31 +8775,37 @@ async function balQueryRaw(live, key) {
   }
   if (live.source === "custom") {
     if (!live.url) throw new Error(live.site ? "站点没有网址" : "当前连接没有网址");
-    return balRelay(live.url, key, live);
+    return balRelay(live.url, key, live, signal);
   }
   throw new Error("此连接类型没有余额接口");
 }
 // 2.11.4 账户余额：/api/user/self 给剩余额度 quota、已用额度 used_quota；/api/status 给换算单位（quota_per_unit，默认 500000 = $1）。
 // 令牌放在 Authorization，用户 ID 放在 New-Api-User（NewAPI 要求）。浏览器拦下（跨域）时经酒馆后台转发：这两项写进附加请求头，盖过酒馆自己的 Authorization
-async function balAccount(live, acct, tok) {
+async function balAccount(live, acct, tok, signal = null) {
+  const cors = signal && signal === BAL.abort?.signal ? BAL.batchCorsOrigins : null;
   const origin = balOrigin(live.url);
   const uidHead = acct.uid ? { "New-Api-User": String(acct.uid) } : {};
   const get = async (path, headers, viaHeaders = headers) => {
     let r = null;
     // 读不回令牌全文时不直接请求，只经酒馆后台转发
-    if (!path.startsWith("/api/user/") || tok.value) {
-      try { r = await fetch(origin + path, { headers: { Accept: "application/json", ...headers }, cache: "no-store" }); } catch {}
+    if ((!path.startsWith("/api/user/") || tok.value) && !cors?.has(origin)) {
+      try {
+        r = await fetchWithTimeout(origin + path, { headers: { Accept: "application/json", ...headers }, cache: "no-store" }, 6000, signal, readSiteJson);
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        cors?.add(origin);
+      }
     }
     if (r) {
       if (r.status === 401 || r.status === 403) throw new Error("系统访问令牌或用户 ID 不对");
       if (!r.ok) throw new Error(`站点返回 ${r.status}`);
-      const d = await r.json().catch(() => null);
+      const d = r.data;
       if (!d) throw new Error("站点返回的不是账户数据");
       return d;
     }
     // 经酒馆转发：令牌在密钥库里时由酒馆按编号取出放进 Authorization，只附加用户 ID；否则令牌写进附加请求头
     const yaml = Object.entries(viaHeaders).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n");
-    const via = await balViaST(origin + path, path.startsWith("/api/user/") && tok.secretId ? { ...live, secretId: tok.secretId } : live, yaml || "{}");
+    const via = await balViaST(origin + path, path.startsWith("/api/user/") && tok.secretId ? { ...live, secretId: tok.secretId } : live, yaml || "{}", signal);
     if (via?.data) return via.data;
     throw new Error(via?.failed ? "站点拒绝了查询（经酒馆转发），请核对系统访问令牌和用户 ID" : "请求被浏览器拦截，经酒馆转发也未成功");
   };
@@ -8640,10 +8824,10 @@ async function balAccount(live, acct, tok) {
   return { bal: n(q), used: u != null ? n(u) : null, cur: rate ? "¥" : "$", acct: true };
 }
 // 查一条连接并记下，失败时抛出。getKey：取密钥全文，返回 { value } / { blocked } / {}
-async function balRun(live, getKey, gen = false) {
-  const acct = balAcctOf(live);
+async function balRun(live, getKey, gen = false, { signal = null, site: siteOpt = null } = {}) {
+  const acct = balAcctOf(live, siteOpt);
   let r;
-  if (acct) r = await balAccount(live, acct, await balAcctToken(balSiteOf(live)));
+  if (acct) r = await balAccount(live, acct, await balAcctToken(siteOpt || balSiteOf(live), signal), signal);
   else {
     const k = await getKey();
     // 中转站读不到密钥时改由酒馆后台查询；其他类型仍需密钥全文
@@ -8651,14 +8835,14 @@ async function balRun(live, getKey, gen = false) {
       if (k.blocked) throw new Error("酒馆不允许读取密钥（config.yaml 中 allowKeysExposure 为 false）");
       if (!k.value) throw new Error(!live.site ? "取不到当前连接的密钥" : live.secretId ? "取不到这个站点的密钥" : "没有保存密钥，点站点名填写");
     }
-    r = await balQueryRaw(live, k.value || null);
+    r = await balQueryRaw(live, k.value || null, signal);
   }
-  const list = balRecords(live);
+  if (signal?.aborted) throw new Error("已取消");
+  const list = balRecords(live, siteOpt);
   const rec = { t: Date.now(), bal: r.bal, used: r.used, cur: r.cur, gen: gen || undefined, unl: r.unlimited || undefined, acct: r.acct || undefined };
-  list.push(rec);
-  balSave(live, list);
-  balDeductManual(live, list[list.length - 2], rec);
-  BAL.siteErr.delete(balIdent(live));
+  balSave(live, [...list, rec], siteOpt);
+  balDeductManual(live, list.at(-1), rec, siteOpt);
+  BAL.siteErr.delete(balIdent(live, siteOpt));
   return r;
 }
 // 查一次并记下。gen：生成结束后自动查的（用于「上一轮」）
@@ -8692,57 +8876,84 @@ function balTargets(sites = settings().sites || []) {
     if (!balSupported(site.source)) continue;
     for (const k of siteMulti(site) ? site.keys : [site]) {
       const live = balLiveOf(site, k);
-      const id = balIdent(live);
+      const id = balIdent(live, site);
       if (seen.has(id)) continue;
       seen.add(id);
-      out.push({ site, k, live, id, name: siteMulti(site) && !balAcctOf(live) ? `${site.name}·${keyName(site, k)}` : site.name });
+      out.push({ site, k, live, id, name: siteMulti(site) && !balAcctOf(live, site) ? `${site.name}·${keyName(site, k)}` : site.name });
     }
   }
   return out;
 }
 // 站点某个密钥在「查全部站点」中的状态：{ busy, err }
 function balSiteState(site, k = siteKey(site)) {
-  const id = balIdent(balLiveOf(site, k));
+  const id = balIdent(balLiveOf(site, k), site);
   return { busy: !!BAL.all?.has(id), err: BAL.siteErr.get(id) || "" };
 }
-// 同时查 3 个。返回 { sites: 站点数, ok: 查到的连接数, bad: [{ name, why }] }。
-// 2.11.15 BAL.all 记着正在查的连接：查全部站点时已在查询中返回 null；查单个站点（编辑窗口保存后）时跳过已在查的
+function balFinishBatch(aborted) {
+  BAL.all = null;
+  BAL.abort = null;
+  BAL.batchExposureBlocked = false;
+  BAL.batchExposureProbe = null;
+  BAL.batchCorsOrigins = null;
+  balEmit("all", { done: true, aborted });
+}
+function balStopAll() {
+  if (!BAL.abort) return false;
+  BAL.abort.abort();
+  balFinishBatch(true);
+  return true;
+}
+// 保存单站也可能触发查询，共用在途批次，过滤已经在查的目标。
 async function balQueryTargets(list) {
   list = list.filter((t) => !BAL.all?.has(t.id));
   const bad = [];
   let ok = 0, i = 0;
-  if (!BAL.all) BAL.all = new Set();
+  if (!BAL.abort) {
+    BAL.abort = new AbortController();
+    BAL.all = new Set();
+    BAL.batchExposureBlocked = false;
+    BAL.batchCorsOrigins = new Set();
+  }
+  const batchAbort = BAL.abort;
+  const signal = batchAbort.signal;
   for (const t of list) { BAL.all.add(t.id); BAL.siteErr.delete(t.id); }
-  balEmit("all");
+  balEmit("all", { start: true });
   const cur = balIdent();
   const worker = async () => {
-    while (i < list.length) {
+    while (!signal.aborted && i < list.length) {
       const t = list[i++];
+      const until = Date.now() + 5000;
+      while (!signal.aborted && typeof isModelFetchBusy === "function" && isModelFetchBusy() && Date.now() < until) {
+        await sleep(150);
+      }
+      if (signal.aborted) break;
       try {
         await balRun(t.live, async () => {
           const v = balLocalKey(t.site, t.k);
-          return v ? { value: v } : t.k.secretId ? revealSecret(t.site.source, t.k.secretId) : {};
-        });
+          return v ? { value: v } : t.k.secretId ? balReveal(t.site.source, t.k.secretId, signal) : {};
+        }, false, { signal, site: t.site });
+        if (signal.aborted) break;
         ok++;
         if (t.id === cur && BAL.errFor === cur) BAL.err = "";
       } catch (e) {
+        if (signal.aborted) break;
         const why = e.message || String(e);
         BAL.siteErr.set(t.id, why);
         bad.push({ name: t.name, why });
       } finally {
-        BAL.all?.delete(t.id);
-        if (!BAL.all?.size) BAL.all = null;
-        balEmit("all");
+        if (batchAbort === BAL.abort) {
+          BAL.all.delete(t.id);
+          balEmit("all", { siteId: t.site.id, id: t.id });
+        }
       }
     }
   };
   try {
     await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));
   } finally {
-    if (!BAL.all?.size) BAL.all = null;
-    balEmit("all");
+    if (batchAbort === BAL.abort && !BAL.all.size) balFinishBatch(false);
   }
-  return { sites: new Set(list.map((x) => x.site.id)).size, ok, bad };
+  return { sites: new Set(list.map((x) => x.site.id)).size, ok, bad, aborted: signal.aborted };
 }
 async function balQueryAll() {
   if (BAL.all) return null;
@@ -8758,8 +8969,8 @@ function balSiteOf(live = liveConnection()) {
   const url = (live.url || "").replace(/\/+$/, "");
   return settings().sites.find((x) => x.source === live.source && (live.source !== "custom" || (x.url || "").replace(/\/+$/, "") === url)) || null;
 }
-function balDeductManual(live, prev, rec) {
-  const mb = balSiteOf(live)?.manualBalance;
+function balDeductManual(live, prev, rec, siteOpt) {
+  const mb = (siteOpt || balSiteOf(live))?.manualBalance;
   if (!mb || !prev || prev.t < mb.at || rec.acct) return;
   const spent = balSpent(prev, rec);
   if (!(spent > 0)) return;
@@ -8785,7 +8996,7 @@ function balSetManual(site, text) {
 }
 // 站点列表里显示的余额：手填的优先，其次这个站点（当前密钥，或传入的分组 k）最近一次查到的余额
 function balSiteText(site, k = siteKey(site)) {
-  const rec = balRecords(balLiveOf(site, k)).at(-1);
+  const rec = balRecords(balLiveOf(site, k), site).at(-1);
   // 2.11.4 查得到账户余额时，以查到的为准
   if (rec?.acct && rec.bal != null) return fmtMoney(rec.bal, rec.cur);
   const mb = site.manualBalance;
@@ -8833,7 +9044,11 @@ function balanceSummary(live = liveConnection()) {
   };
 }
 function balClear(live = liveConnection()) {
-  try { localStorage.removeItem(balStoreKey(balIdent(live))); } catch {}
+  try {
+    const sk = balStoreKey(balIdent(live));
+    localStorage.removeItem(sk);
+    balRecCache.delete(sk);
+  } catch {}
   BAL.err = "";
   balEmit();
 }
@@ -8845,6 +9060,7 @@ function fmtMoney(v, cur = "$") {
 }
 // 生成结束后自动查（设置里打开时）；10 秒内不重复
 function bindBalanceWatch(on, et2) {
+  if (typeof cleanups !== "undefined") cleanups.push(() => { balStopAll(); balRecCache.clear(); });
   setTimeout(() => balAcctUpload().catch(() => {}), 3e3);
   on(et2.GENERATION_ENDED, () => {
     if (!settings().balanceAuto || !balShown()) return;
@@ -18748,7 +18964,7 @@ const UPDOWN_SVG = '<svg viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m
 // 「按模型」平铺；「按分类」自建分类在前，没分进去的按系列（Claude、Gemini…）自动分段；「按分组」（多密钥）一个分组一段。
 // 自建分类记在站点上（site.modelCats），一个模型可以同时在几个分类里。点「多选」勾选模型，新建分类或加入已有分类。
 // 多密钥站点每个模型后面标出哪些分组有它，点模型名用排在上面的分组，点标签换；超过 2 个收成「+N」。
-async function modelPicker({ site = null, keys = null, list = [], fetched = false, cur = "", curKey = null, title = "选择模型" }) {
+async function modelPicker({ draft = false, site = null, keys = null, list = [], fetched = false, cur = "", curKey = null, title = "选择模型" }) {
   const multi = Array.isArray(keys) && keys.length > 1;
   const kname = (k) => keyName(site, k);
   // 刷新结果为空也是一份有效名单。当前模型可以手动使用，但不算站点返回的选项。
@@ -19051,7 +19267,8 @@ async function modelPicker({ site = null, keys = null, list = [], fetched = fals
   // 2.8.8 选中后先让窗口收起（约 160 毫秒的淡出），再交给酒馆换模型：酒馆换模型要重算提示词，
   // 在手机上要占住页面一两秒，同步做时窗口停在屏幕上、点 ✕ 也没反应
   // 2.15.0 模型框下拉：等选中的那一行收回模型框（RARE_CLOSE）再换，名字落定后整张卡才重画
-  if (picked) await sleep(drop && !reduceMotion() ? RARE_CLOSE : 180);
+  // 编辑站点只改草稿，立即写回，避免关窗动画期间点击保存时漏掉选择。
+  if (picked && !draft) await sleep(drop && !reduceMotion() ? RARE_CLOSE : 180);
   return picked;
 }
 // site：传了就能建分类（分类记在站点上）
@@ -19428,7 +19645,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const src = SOURCES[live.source];
     const sameSite = sameModelEndpoint(active, live);
     // 2.5.0 多密钥站点：在酒馆里换了密钥、正好是这个站点的另一个分组，跟着记过去
-    if (sameSite && siteMulti(active) && live.secretId && siteKey(active).secretId !== live.secretId) {
+    if (Date.now() >= modelSyncHold && !connApplying && !isModelFetchBusy() && sameSite && siteMulti(active) && live.secretId && siteKey(active).secretId !== live.secretId) {
       const k = active.keys.find((x) => x.secretId === live.secretId);
       if (k) {
         active.keyId = k.id;
@@ -19474,55 +19691,68 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       replay(liveBox.querySelector(".live-card"), "just-switched", 600);
     }
   }
+  function siteUsage(s) {
+    const map = new Map();
+    for (const sc of s.schemes) {
+      const id = sc.conn?.source ? sc.conn.siteId : sc.siteId;
+      if (!id) continue;
+      if (!map.has(id)) map.set(id, new Set());
+      map.get(id).add(sc.preset);
+    }
+    return map;
+  }
+  // 2.8.9 编辑站点时左侧出现把手，拖动或按 ↑ ↓ 调整站点顺序。2.12.19 把手槽常驻（平时宽 0），进整理态时滑出来
+  const siteGrip = (x) => `<button type="button" class="pa-key-grip pa-site-grip" data-a="sitegrip" aria-label="「${esc(x.name)}」：拖动或按上下方向键调整顺序" title="拖动调整顺序">${ICON_GRIP}</button>`;
+  const gripSlot = (x) => `<span class="grip-slot">${sitesEditing ? `${siteGrip(x)}<button type="button" class="pa-site-chk${sitesSel.has(x.id) ? " on" : ""}" data-a="sitetoggle" aria-label="选中站点" aria-pressed="${sitesSel.has(x.id)}">${sitesSel.has(x.id) ? "✓" : ""}</button>` : ""}</span>`;
+  const delBtn = (x) => `<button class="pa-icon-btn pa-site-del pa-hold-del" data-a="del" data-hold-site="${esc(x.id)}" type="button" aria-label="长按删除「${esc(x.name)}」" title="长按删除"><svg class="pa-hd-ring" viewBox="0 0 36 36" aria-hidden="true"><circle class="pa-hd-fg" cx="18" cy="18" r="16" pathLength="100"/></svg>${ICON.trash}</button>`;
+  const onChip = '<span class="pa-chip pa-site-on-chip">使用中</span>';
+  const useBtn = '<button class="pa-swpill" data-a="use" type="button">切换</button>';
+  // 2.4.0：站点不分组，每个站点一个独立的框（和方案下面的选项一样）
+  function renderSiteCardHtml(x, s, usedByMap) {
+    const used = [...(usedByMap.get(x.id) || [])];
+    const on = x.id === s.activeSiteId;
+    if (siteMulti(x)) return multiRow(x, on, used);
+    const st = balShown() ? balSiteState(x) : {};
+    const bal = balSiteText(x);
+    const sub = !balShown() ? x.model ? splitModelName(x.model).name : "未选模型" : st.busy ? "正在查询…" : st.err ? `查询失败：${st.err}` : bal ? `余额 ${bal}` : "余额未知";
+    return `<div class="pa-sgroup pa-sitecard pa-site${on ? " pa-srow-on" : ""}${sitesEditing && sitesSel.has(x.id) ? " is-selected" : ""}" data-id="${esc(x.id)}">
+          ${gripSlot(x)}<div class="pa-srow-main pa-site-name site-main" data-a="edit" role="button" tabindex="${sitesEditing ? -1 : 0}" aria-label="编辑「${esc(x.name)}」" title="${esc([x.model || "未选模型", used.length ? `用于 ${used.join("、")}` : "", st.err ? `余额查询失败：${st.err}` : ""].filter(Boolean).join(" · "))}"><b>${esc(x.name)}</b><small class="pa-site-model pa-num${st.err && !st.busy ? " pa-site-bad" : ""}">${esc(sub)}</small></div>
+          <span class="site-actions">${sitesEditing ? delBtn(x) : on ? onChip : useBtn}</span></div>`;
+  }
+  // 2.5.0 多密钥站点：点开每个分组一行，各有「切换」；折起时小字是当前分组和模型。
+  // 2.12.19 收起时行尾除「N 组 ▸」外还有「切换」（切到上次用的分组）；整理态下分组收起、只留垃圾桶
+  const multiRow = (x, on, used) => {
+    const open = foldGet("sites", x.id) && !sitesEditing;
+    const k = siteKey(x);
+    const bal = balSiteText(x);
+    // 2.11.12 查全部站点时各分组分别查：折起时写查询中、失败几组；展开后每个分组写自己的余额。
+    // 账户余额只查一次、手填余额各分组共用，都只写在上面
+    const sts = balShown() ? x.keys.map((y) => balSiteState(x, y)) : [];
+    const acct = !!balAcctOf(balLiveOf(x, k), x);
+    const allBusy = sts.some((y) => y.busy);
+    const nBad = allBusy ? 0 : sts.filter((y) => y.err).length;
+    const balInfo = !balShown() ? "" : allBusy ? "正在查询…" : bal ? `余额 ${bal}` : "余额未知";
+    const bad = nBad ? `<span class="pa-site-bad">${acct ? "查询失败" : `${nBad} 组查询失败`}</span>` : "";
+    const info = [on ? esc(keyName(x, k)) : "", balInfo && esc(balInfo), bad].filter(Boolean).join(" · ");
+    const lines = open ? `<div class="pa-klines pa-acc open">${x.keys.map((y, i) => {
+      const cur = on && y.id === k.id;
+      const ys = !acct && sts[i] || {};
+      const yt = !ys.busy && !ys.err && balShown() && !acct && !x.manualBalance ? balSiteText(x, y) : "";
+      const yb = ys.busy ? "正在查询…" : ys.err ? `<span class="pa-site-bad">查询失败：${esc(ys.err)}</span>` : yt ? `余额 ${esc(yt)}` : "";
+      return `<div class="pa-kline${cur ? " pa-srow-on" : ""}" data-k="${esc(y.id)}" data-a="edit"><div class="pa-srow-main"><b>${esc(keyName(x, y))}</b><small class="pa-num"${ys.err ? ` title="${esc(ys.err)}"` : ""}>${[esc(y.model || "未选模型"), yb].filter(Boolean).join(" · ")}</small></div><span class="site-actions">${cur ? onChip : useBtn}</span></div>`;
+    }).join("")}</div>` : "";
+    // 和单密钥站点一样：点「切换」切换，点右边「N 组」展开、收起，点其他地方打开编辑窗口
+    return `<div class="pa-sgroup pa-sitecard pa-site pa-site-multi${sitesEditing && sitesSel.has(x.id) ? " is-selected" : ""}${on ? " pa-srow-on" : ""}${open ? " open" : ""}" data-id="${esc(x.id)}">
+          <div class="pa-site-mhead site-main" data-a="edit" role="button" tabindex="${sitesEditing ? -1 : 0}" aria-label="编辑「${esc(x.name)}」">
+          ${gripSlot(x)}<div class="pa-srow-main"><b>${esc(x.name)}</b>${info ? `<small class="pa-site-model pa-num">${info}</small>` : ""}</div>
+          <span class="site-actions">${sitesEditing ? delBtn(x) : `${on ? onChip : useBtn}<button class="pa-swpill pa-fold-pill" data-a="sitefold" type="button" aria-expanded="${open}" aria-label="${x.keys.length} 个分组，${open ? "收起" : "展开"}"><span>${x.keys.length} 组</span><span class="fold-caret" aria-hidden="true">${FOLD_SVG}</span></button>`}</span></div>${lines}</div>`;
+  };
+  function siteIsBusy(x) {
+    return (siteMulti(x) ? x.keys : [x]).some((k) => balSiteState(x, k).busy);
+  }
   function renderSites() {
     const s = settings();
-    const usedBy = (id) => [...new Set(settings().schemes.filter((sc) => schemeConn(sc)?.siteId === id).map((sc) => sc.preset))];
-    // 2.8.9 编辑站点时左侧出现把手，拖动或按 ↑ ↓ 调整站点顺序。2.12.19 把手槽常驻（平时宽 0），进整理态时滑出来
-    const siteGrip = (x) => `<button type="button" class="pa-key-grip pa-site-grip" data-a="sitegrip" aria-label="「${esc(x.name)}」：拖动或按上下方向键调整顺序" title="拖动调整顺序">${ICON_GRIP}</button>`;
-    const gripSlot = (x) => `<span class="grip-slot">${sitesEditing ? `${siteGrip(x)}<button type="button" class="pa-site-chk${sitesSel.has(x.id) ? " on" : ""}" data-a="sitetoggle" aria-label="选中站点" aria-pressed="${sitesSel.has(x.id)}">${sitesSel.has(x.id) ? "✓" : ""}</button>` : ""}</span>`;
-    const delBtn = (x) => `<button class="pa-icon-btn pa-site-del pa-hold-del" data-a="del" data-hold-site="${esc(x.id)}" type="button" aria-label="长按删除「${esc(x.name)}」" title="长按删除"><svg class="pa-hd-ring" viewBox="0 0 36 36" aria-hidden="true"><circle class="pa-hd-fg" cx="18" cy="18" r="16" pathLength="100"/></svg>${ICON.trash}</button>`;
-    const onChip = '<span class="pa-chip pa-site-on-chip">使用中</span>';
-    const useBtn = '<button class="pa-swpill" data-a="use" type="button">切换</button>';
-    // 2.4.0：站点不分组，每个站点一个独立的框（和方案下面的选项一样）
-    const siteRow = (x) => {
-      const used = usedBy(x.id);
-      const on = x.id === s.activeSiteId;
-      if (siteMulti(x)) return multiRow(x, on, used);
-      const st = balShown() ? balSiteState(x) : {};
-      const bal = balSiteText(x);
-      const sub = !balShown() ? x.model ? splitModelName(x.model).name : "未选模型" : st.busy ? "正在查询…" : st.err ? `查询失败：${st.err}` : bal ? `余额 ${bal}` : "余额未知";
-      return `<div class="pa-sgroup pa-sitecard pa-site${on ? " pa-srow-on" : ""}${sitesEditing && sitesSel.has(x.id) ? " is-selected" : ""}" data-id="${esc(x.id)}">
-            ${gripSlot(x)}<div class="pa-srow-main pa-site-name site-main" data-a="edit" role="button" tabindex="${sitesEditing ? -1 : 0}" aria-label="编辑「${esc(x.name)}」" title="${esc([x.model || "未选模型", used.length ? `用于 ${used.join("、")}` : "", st.err ? `余额查询失败：${st.err}` : ""].filter(Boolean).join(" · "))}"><b>${esc(x.name)}</b><small class="pa-site-model pa-num${st.err && !st.busy ? " pa-site-bad" : ""}">${esc(sub)}</small></div>
-            <span class="site-actions">${sitesEditing ? delBtn(x) : on ? onChip : useBtn}</span></div>`;
-    };
-    // 2.5.0 多密钥站点：点开每个分组一行，各有「切换」；折起时小字是当前分组和模型。
-    // 2.12.19 收起时行尾除「N 组 ▸」外还有「切换」（切到上次用的分组）；整理态下分组收起、只留垃圾桶
-    const multiRow = (x, on, used) => {
-      const open = foldGet("sites", x.id) && !sitesEditing;
-      const k = siteKey(x);
-      const bal = balSiteText(x);
-      // 2.11.12 查全部站点时各分组分别查：折起时写查询中、失败几组；展开后每个分组写自己的余额。
-      // 账户余额只查一次、手填余额各分组共用，都只写在上面
-      const sts = balShown() ? x.keys.map((y) => balSiteState(x, y)) : [];
-      const acct = !!balAcctOf(balLiveOf(x, k));
-      const allBusy = sts.some((y) => y.busy);
-      const nBad = allBusy ? 0 : sts.filter((y) => y.err).length;
-      const balInfo = !balShown() ? "" : allBusy ? "正在查询…" : bal ? `余额 ${bal}` : "余额未知";
-      const bad = nBad ? `<span class="pa-site-bad">${acct ? "查询失败" : `${nBad} 组查询失败`}</span>` : "";
-      const info = [on ? esc(keyName(x, k)) : "", balInfo && esc(balInfo), bad].filter(Boolean).join(" · ");
-      const lines = open ? `<div class="pa-klines pa-acc open">${x.keys.map((y, i) => {
-        const cur = on && y.id === k.id;
-        const ys = !acct && sts[i] || {};
-        const yt = !ys.busy && !ys.err && balShown() && !acct && !x.manualBalance ? balSiteText(x, y) : "";
-        const yb = ys.busy ? "正在查询…" : ys.err ? `<span class="pa-site-bad">查询失败：${esc(ys.err)}</span>` : yt ? `余额 ${esc(yt)}` : "";
-        return `<div class="pa-kline${cur ? " pa-srow-on" : ""}" data-k="${esc(y.id)}" data-a="edit"><div class="pa-srow-main"><b>${esc(keyName(x, y))}</b><small class="pa-num"${ys.err ? ` title="${esc(ys.err)}"` : ""}>${[esc(y.model || "未选模型"), yb].filter(Boolean).join(" · ")}</small></div><span class="site-actions">${cur ? onChip : useBtn}</span></div>`;
-      }).join("")}</div>` : "";
-      // 和单密钥站点一样：点「切换」切换，点右边「N 组」展开、收起，点其他地方打开编辑窗口
-      return `<div class="pa-sgroup pa-sitecard pa-site pa-site-multi${sitesEditing && sitesSel.has(x.id) ? " is-selected" : ""}${on ? " pa-srow-on" : ""}${open ? " open" : ""}" data-id="${esc(x.id)}">
-            <div class="pa-site-mhead site-main" data-a="edit" role="button" tabindex="${sitesEditing ? -1 : 0}" aria-label="编辑「${esc(x.name)}」">
-            ${gripSlot(x)}<div class="pa-srow-main"><b>${esc(x.name)}</b>${info ? `<small class="pa-site-model pa-num">${info}</small>` : ""}</div>
-            <span class="site-actions">${sitesEditing ? delBtn(x) : `${on ? onChip : useBtn}<button class="pa-swpill pa-fold-pill" data-a="sitefold" type="button" aria-expanded="${open}" aria-label="${x.keys.length} 个分组，${open ? "收起" : "展开"}"><span>${x.keys.length} 组</span><span class="fold-caret" aria-hidden="true">${FOLD_SVG}</span></button>`}</span></div>${lines}</div>`;
-    };
+    const usedByMap = siteUsage(s);
     // 2.12.19 标题右边：[钱包]（能查余额时）[＋][⋯]，都是 32px 圆钮；⋯ 里是排序与删除、导入、导出。
     // 整理态：[＋] 加钉在 ⋯ 原位的「完成」，右边界、高度不变
     const n = sites().length;
@@ -19533,6 +19763,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const left = BAL.all?.size || 0;
     const wlabel = allBusy ? `${Math.max(0, wallet.total - left)}/${Math.max(wallet.total, left)}` : wallet.st === "ok" || wallet.st === "closing" ? "已更新" : "";
     const balAllBtn = balAll ? `<button class="pa-head-ico pa-balall wallet-btn has-morph${wst !== "idle" ? " is-open" : ""}" data-a="balall" type="button" aria-label="${allBusy ? "正在查询全部站点的余额" : "查询全部站点的余额"}" title="查询全部站点的余额"${allBusy ? " disabled" : ""}>${icoMorph(ICON.wallet, wst)}<span class="wallet-lbl-slot"><span class="wallet-lbl pa-num">${wlabel}</span></span></button>` : "";
+    const balStopBtn = allBusy ? '<button class="pa-head-ico pa-balstop" data-a="balstop" type="button" aria-label="停止查询余额" title="停止查询余额">✕</button>' : "";
     const addBtn = `<button class="pa-head-ico pa-head-add" data-a="new" type="button" aria-label="添加站点" title="添加站点">${ICON.plus}</button>`;
     const editBtn = n ? `<button class="pa-head-ico" data-a="sitesedit" type="button" aria-label="排序与删除站点" title="排序与删除站点">${ICON.pencil}</button>` : "";
     const selCnt = sitesSel.size;
@@ -19547,7 +19778,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       </div>
       <button class="pa-head-ico pa-em-trig${sitesEditing ? " on" : ""}" data-a="${sitesEditing ? "sitesdone" : "sitesedit"}" type="button" aria-pressed="${sitesEditing}" aria-label="${sitesEditing ? "完成编辑" : "编辑、导入导出站点"}" title="${sitesEditing ? "完成" : "编辑、导入导出"}">${ICON.pencil}</button>
     </div>` : "";
-    const headBtns = `<span class="pa-head-idle${sitesEditing ? " is-out" : ""}">${balAllBtn}${addBtn}</span>${editMorph}`;
+    const headBtns = `<span class="pa-head-idle${sitesEditing ? " is-out" : ""}">${balAllBtn}${balStopBtn}${addBtn}</span>${editMorph}`;
     // 绑定站点原位长按删除事件（只绑一次）
     if (!sitesBox._siteDelBound) {
       sitesBox._siteDelBound = true;
@@ -19588,7 +19819,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     }
     const html = `
         <div class="pa-row-head"><h3 class="pa-h">站点${n ? whyBtn("sites") : ""}</h3><div class="pa-head-btns">${headBtns}</div></div>
-        ${n ? `${whyNote("sites", sitesEditing ? "按住左侧把手拖动调整顺序，点垃圾桶删除站点。" : `点站点名修改详情、填余额。${balAll ? "点钱包查询全部站点的余额。" : ""}点 ⋯ 排序、删除站点，或导入、导出站点文件。导出的文件可在重装、换设备后导入。`)}<div class="pa-site-list">${sites().map(siteRow).join("")}</div>` : '<p class="pa-empty">暂无站点。可点 ＋ 添加、<span class="pa-nobr"><button class="pa-link" data-a="importsites" type="button">从文件导入</button>，</span>或保存上方的当前连接。</p>'}
+        ${n ? `${whyNote("sites", sitesEditing ? "按住左侧把手拖动调整顺序，点垃圾桶删除站点。" : `点站点名修改详情、填余额。${balAll ? "点钱包查询全部站点的余额。" : ""}点 ⋯ 排序、删除站点，或导入、导出站点文件。导出的文件可在重装、换设备后导入。`)}<div class="pa-site-list">${sites().map((x) => renderSiteCardHtml(x, s, usedByMap)).join("")}</div>` : '<p class="pa-empty">暂无站点。可点 ＋ 添加、<span class="pa-nobr"><button class="pa-link" data-a="importsites" type="button">从文件导入</button>，</span>或保存上方的当前连接。</p>'}
         <input type="file" accept=".json,application/json,text/plain" data-import-sites hidden>`;
     // 站点顺序、个数不变时原地补丁；增删、导入、排序后整块重画
     const sig = `${sites().map((x) => x.id).join(",")}|${n}`;
@@ -19597,7 +19828,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     else sitesBox.innerHTML = html;
     sitesBox._sig = sig;
     // 查全部余额时：哪个站点刚查完，那张卡轻轻泛一下淡绿
-    const nowBusy = new Set(balShown() ? sites().filter((x) => (siteMulti(x) ? x.keys : [x]).some((y) => balSiteState(x, y).busy)).map((x) => x.id) : []);
+    const nowBusy = new Set(balShown() ? sites().filter(siteIsBusy).map((x) => x.id) : []);
     for (const id of busySites) if (!nowBusy.has(id)) replay(sitesBox.querySelector(`.pa-sitecard[data-id="${CSS.escape(id)}"]`), "bal-breath", 700);
     busySites = nowBusy;
   }
@@ -19647,12 +19878,15 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const failed = [];
     const results = new Map();
     try {
-      const batch = await withSiteKeys(keys.map((k) => keyView(site, k.id)), fetchModelList);
-      batch.forEach(({ value, error }, i) => {
-        if (!error) results.set(keys[i], value);
-        else {
-          failed.push(keys[i]);
-          console.warn("[焦香鸡翅] 拉取模型失败", keyName(site, keys[i]), error);
+      await withSiteKeys(site, keys, async (useKey) => {
+        for (const k of keys) {
+          try {
+            await useKey(k);
+            results.set(k, await fetchModelList(keyView(site, k.id)));
+          } catch (error) {
+            failed.push(k);
+            console.warn("[焦香鸡翅] 拉取模型失败", keyName(site, k), error);
+          }
         }
       });
     } catch (error) {
@@ -19677,7 +19911,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const isNew = !site;
     const s = site ? structuredClone(site) : { id: uid(), name: "", source: "custom", url: "", model: "", models: [], secretId: null, keyMask: "", note: "" };
     // 单密钥站点的密钥就是站点自己；进窗口时统一成一组，保存时一个就写回站点上
-    let ks = siteMulti(s) ? s.keys : [{ id: uid(), name: "", secretId: s.secretId || null, keyMask: s.keyMask || "", localKey: !!s.localKey, localId: s.localId || (s.localKey || s.legacyKey ? s.id : undefined), legacyKey: s.legacyKey, model: s.model || "", models: s.models || [], modelsFetched: s.modelsFetched }];
+    let ks = siteMulti(s) ? s.keys : [{ id: uid(), name: "", secretId: s.secretId || null, keyMask: s.keyMask || "", localKey: !!s.localKey, localId: s.localId || (s.localKey || s.legacyKey ? s.id : undefined), legacyKey: s.legacyKey, model: s.model || "", models: s.models || [], modelsFetched: s.modelsFetched, modelsSecretId: s.modelsSecretId }];
     let curKey = siteMulti(s) ? siteKey(s).id : ks[0].id;
     const body = el(`<div class="pa-form">
             <label class="pa-field"><span>名称</span><input class="pa-input" data-f="name" value="${esc(s.name)}" placeholder="例如：某中转站"></label>
@@ -19788,6 +20022,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       k.keyMask = keyMaskOf(text);
       k.models = [];
       delete k.modelsFetched;
+      delete k.modelsSecretId;
       typed.delete(k.id);
     };
     const clearChangedEndpointModels = (v) => {
@@ -19795,6 +20030,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       for (const k of ks) {
         k.models = [];
         delete k.modelsFetched;
+        delete k.modelsSecretId;
       }
     };
     // 多个密钥时，新加了却没填的行不算
@@ -19807,7 +20043,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       title: isNew ? "添加站点" : `编辑「${s.name}」`,
       body,
       noFocus: !isNew,
-      guardDirty: (w) => JSON.stringify([read(w), ks.map((k) => [k.id, k.name, typed.get(k.id) || ""])]),
+      guardDirty: (w) => JSON.stringify([read(w), curKey, ks.map((k) => [k.id, k.name, typed.get(k.id) || "", k.modelsFetched ? (k.models || []).join("\0") : null])]),
       onMount: (w) => {
         sync(w);
         setModel(w, (ks.find((x) => x.id === curKey) || ks[0]).model || "");
@@ -19911,13 +20147,13 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
           syncTyped();
           const view = viewSite();
           if (ks.length > 1) {
-            const m = await pickKeyModel(view, { keyId: curKey, model: readModel(w) });
+            const m = await modelPicker({ draft: true, site: view, keys: ks, curKey, cur: readModel(w) });
             s.modelView = view.modelView;
             if (view.modelCats) s.modelCats = view.modelCats;
             if (m) setModel(w, m.model, m.keyId);
             return;
           }
-          const m = await pickModel(ks[0].models || [], readModel(w), { site: s, fetched: !!ks[0].modelsFetched });
+          const m = await modelPicker({ draft: true, site: s, list: ks[0].models || [], cur: readModel(w), fetched: !!ks[0].modelsFetched });
           if (m) setModel(w, m);
         });
         w.querySelector("[data-f=fetch]").addEventListener("click", async (ev) => {
@@ -19944,6 +20180,8 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
               const k = use[0];
               const models = await getModels({ ...s, secretId: k.secretId, localId: k.localId, localKey: k.localKey, legacyKey: k.legacyKey });
               Object.assign(k, { models, modelsFetched: true });
+              if (!k.secretId) k.modelsSecretId = liveConnection().secretId || null;
+              else delete k.modelsSecretId;
               paintKeys();
               if (models.length) {
                 toast(`已获取 ${models.length} 个模型，可在上方「模型」中选用`, "success");
@@ -20022,7 +20260,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const balWas = s.manualBalance ? fmtMoney(s.manualBalance.amount, s.manualBalance.cur) : "";
     const balNew = r.bal !== balWas;
     if (balNew) balSetManual(s, r.bal);
-    for (const f of ["secretId", "keyMask", "localKey", "localId", "legacyKey", "model", "models", "modelsFetched", "keys", "keyId"]) delete s[f];
+    for (const f of ["secretId", "keyMask", "localKey", "localId", "legacyKey", "model", "models", "modelsFetched", "modelsSecretId", "keys", "keyId"]) delete s[f];
     if (final.length > 1) {
       s.keys = final.map((k) => {
         const out = { id: k.id, name: k.name, secretId: k.secretId || null, keyMask: k.keyMask || "", model: k.model || "", models: k.models || [] };
@@ -20036,6 +20274,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       const k = final[0];
       Object.assign(s, { secretId: k.secretId || null, keyMask: k.keyMask || "", model: k.model || r.model || "", models: k.models || [] });
       if (k.modelsFetched) s.modelsFetched = true;
+      if (k.modelsSecretId) s.modelsSecretId = k.modelsSecretId;
       if (k.localKey) {
         s.localKey = true;
         if (localIdOf(k) !== s.id) s.localId = localIdOf(k);
@@ -20047,9 +20286,37 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     if (i >= 0) list[i] = s;
     else list.push(s);
     saveSettings();
+
+    const liveBefore = liveConnection();
+    const isActiveSite = settings().activeSiteId === s.id;
+    const ak = siteKey(s);
+    const sameLiveUnlinked = !settings().activeSiteId && sameModelEndpoint(s, liveBefore) && matchesLiveKey(s, ak, liveBefore);
+    const keyChanged = madeKeys.some((m) => keep.has(m.id)) || madeLocal.length > 0;
+    const needReconnect = isActiveSite && (
+      keyChanged
+      || s.source !== liveBefore.source
+      || (s.source === "custom" && normUrl(s.url) !== normUrl(liveBefore.url))
+      || (!!ak.secretId && ak.secretId !== liveBefore.secretId)
+    );
+
+    if (needReconnect) {
+      // 先锁住跟随，避免下面立即 render() 时把刚保存的 keyId/model 覆盖回旧值
+      holdModelSync(2500);
+    } else if ((isActiveSite || sameLiveUnlinked) && ak.model && ak.model !== liveBefore.model) {
+      setLiveModel(ak.model);
+      pendingSwap = "model";
+    }
+
+    const liveMid = liveConnection();
+    const syncKey = siteMulti(s) && liveMid.secretId ? s.keys.find((k) => k.secretId === liveMid.secretId) : siteKey(s);
+    const activeNow = sites().find((x) => x.id === settings().activeSiteId);
+    if (sameModelEndpoint(s, liveMid) && syncKey?.modelsFetched && matchesLiveKey(s, syncKey, liveMid) && (isActiveSite || !sameModelEndpoint(activeNow, liveMid))) {
+      liveModelRefresh = { ...liveMid, models: syncKey.models };
+      if (liveMid.source === "custom") replaceCustomModelOptions(syncKey.models, liveMid.model);
+    }
+
     render();
     if (balNew && s.manualBalance && settings().activeSiteId === s.id) balanceQuery({ quiet: true });
-    // 填好账户余额查询就查一次这个站点，不必先切换过去
     if (acctNew && balShown()) {
       balQuerySite(s).then((q) => {
         const bad = q?.bad?.[0];
@@ -20057,15 +20324,15 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
         else if (q?.ok) toast(`已保存；「${s.name}」账户余额 ${balSiteText(s)}`, "success");
       });
     }
-    // 2.6.7 改的是当前连接的站点、又存了新密钥：storeKey 为了不打断当前连接会切回原来的密钥，
-    // 当前连接就一直用旧密钥（测试报 401，「获取模型列表」临时换新密钥所以能拉到）。这里换上新密钥并重新连接
-    if (settings().activeSiteId === s.id && (madeKeys.some((m) => keep.has(m.id)) || madeLocal.length)) {
+    if (needReconnect) {
       try {
         await applyConnection(siteMulti(s) ? keyView(s, s.keyId) : s);
         const on = liveConnection().online;
-        toast(on ? "已保存，已用新密钥重新连接" : "已保存，用新密钥重新连接未成功，请检查网址和密钥", on ? "success" : "warning");
+        pendingSwap = true;
+        if (keyChanged) toast(on ? "已保存，已用新密钥重新连接" : "已保存，用新密钥重新连接未成功，请检查网址和密钥", on ? "success" : "warning");
+        else toast(on ? "已保存，已同步到当前连接" : "已保存，重新连接未成功，请检查网址和密钥", on ? "success" : "warning");
       } catch (e) {
-        toast("已保存，但没能换上新密钥：" + e.message, "error");
+        toast((keyChanged ? "已保存，但没能换上新密钥：" : "已保存，但未能同步当前连接：") + e.message, "error");
       }
       render();
     }
@@ -20256,7 +20523,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
         else mine.push({ id: uid(), name: c.name, models: [...c.models] });
       }
     }
-    for (const x of ["secretId", "keyMask", "localKey", "localId", "legacyKey", "model", "models", "modelsFetched", "keys", "keyId"]) delete s[x];
+    for (const x of ["secretId", "keyMask", "localKey", "localId", "legacyKey", "model", "models", "modelsFetched", "modelsSecretId", "keys", "keyId"]) delete s[x];
     if (many) {
       s.keys = keys.map((k) => {
         const o = { id: k.id, name: k.name, secretId: k.secretId, keyMask: k.keyMask, model: k.model, models: k.models };
@@ -20336,6 +20603,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       render();
     }
   };
+  cleanups.push(() => { offBalance(); cancelBalProgress(); clearTimeout(wallet.timer); });
   for (const box of new Set([liveBox, sitesBox, optsBox])) box.addEventListener("change", onChange);
   const onClick = async (e) => {
     const a = e.target.closest("[data-a]")?.dataset.a;
@@ -20552,22 +20820,22 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       const same = sameModelEndpoint(active, live);
       if (live.source === "custom" && !live.url) return toast("当前连接没有网址", "warning");
       liveBusy = "fetch";
-      renderLive();
-      // 多密钥站点：每个分组各拉一次
-      if (same && siteMulti(active)) {
-        const { bad } = await fetchAllKeys(active);
-        liveBusy = "";
-        if (bad.length < active.keys.length) flash("fetch");
-        saveSettings();
-        const n = new Set(active.keys.flatMap((k) => k.models || [])).size;
-        if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}拉取失败，请检查网络或密钥`, "warning");
-        if (bad.length < active.keys.length) toast(n ? `已拉取 ${n} 个模型，点模型框的 ▾ 选择` : "站点未返回模型，可点模型框手动填写", n ? "success" : "warning");
-        return render();
-      }
       try {
+        renderLive();
+        // 多密钥站点：每个分组各拉一次
+        if (same && siteMulti(active)) {
+          const { bad } = await fetchAllKeys(active);
+          if (bad.length < active.keys.length) flash("fetch");
+          saveSettings();
+          const n = new Set(active.keys.flatMap((k) => k.models || [])).size;
+          if (bad.length) toast(`${bad.map((x) => `「${x}」`).join("")}拉取失败，请检查网络或密钥`, "warning");
+          if (bad.length < active.keys.length) toast(n ? `已拉取 ${n} 个模型，点模型框的 ▾ 选择` : "站点未返回模型，可点模型框手动填写", n ? "success" : "warning");
+          return;
+        }
         const models = await getModels({ ...live, name: "当前连接" });
         if (same && (!active.secretId || active.secretId === live.secretId) && sites().includes(active)) {
           Object.assign(active, { models, modelsFetched: true });
+          if (!active.secretId) active.modelsSecretId = live.secretId;
           saveSettings();
         }
         if (sameModelConnection(live, liveConnection())) liveModelRefresh = { ...live, models };
@@ -20575,9 +20843,12 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
         flash("fetch");
       } catch (err) {
         toast("拉取失败：" + err.message, "error");
+      } finally {
+        liveBusy = "";
+        renderLive();
+        renderSites();
       }
-      liveBusy = "";
-      return render();
+      return;
     }
     if (a === "sitesmore") return sitesMore(btn);
     if (a === "importsites") return sitesBox.querySelector("[data-import-sites]")?.click();
@@ -20653,6 +20924,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       }
       try {
         Object.assign(site, { models: await getModels(site), modelsFetched: true });
+        if (!site.secretId) site.modelsSecretId = liveConnection().secretId;
         saveSettings();
         toast(site.models.length ? `已获取 ${site.models.length} 个模型` : "站点未返回模型", site.models.length ? "success" : "warning");
       } catch (err) {
@@ -20666,12 +20938,21 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     }
     if (a === "testmodel") return testModel(btn);
     if (a === "balq") return balanceQuery();
+    if (a === "balstop") {
+      wallet.st = "idle";
+      balStopAll();
+      toast("已停止查询余额");
+      return;
+    }
     if (a === "balall") {
       clearTimeout(wallet.timer);
       wallet.total = balTargets().length;
       wallet.st = "busy";
       const r = await balQueryAll();
-      if (!r) return;
+      if (!r || r.aborted) {
+        if (!BAL.all) wallet.st = "idle";
+        return;
+      }
       // 查完：钱包叠化成 ✓，停一会儿再收回成圆钮
       wallet.st = "ok";
       renderSites();
@@ -20733,15 +21014,60 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     render();
     if (how.keyboard) sitesBox.querySelectorAll(".pa-site-grip")[to]?.focus();
   } });
-  // 余额查询前后只换余额这一块
-  onBalance((kind) => {
-    // 2.11.12 查全部站点：每查完一个站点原地更新站点列表（2.12.19 起不整块重画）
-    if (kind === "all") return sitesBox.isConnected && render();
+  const dirtySiteIds = new Set();
+  let dirtyLive = false, balFlushTimer = 0, balFlushRaf = 0;
+  function cancelBalProgress() {
+    clearTimeout(balFlushTimer);
+    cancelAnimationFrame(balFlushRaf);
+    balFlushTimer = balFlushRaf = 0;
+    dirtySiteIds.clear();
+    dirtyLive = false;
+  }
+  function flushBalProgress() {
+    balFlushRaf = 0;
+    if (!sitesBox.isConnected || !BAL.all) return cancelBalProgress();
+    const left = BAL.all.size;
+    const label = sitesBox.querySelector(".wallet-lbl");
+    if (label) label.textContent = `${Math.max(0, wallet.total - left)}/${Math.max(wallet.total, left)}`;
+    const s = settings();
+    const usedByMap = siteUsage(s);
+    const tpl = document.createElement("template");
+    for (const x of s.sites) {
+      if (!dirtySiteIds.has(x.id)) continue;
+      const node = sitesBox.querySelector(`.pa-sitecard[data-id="${CSS.escape(x.id)}"]`);
+      if (!node) continue;
+      tpl.innerHTML = renderSiteCardHtml(x, s, usedByMap);
+      morphEl(node, tpl.content.firstElementChild, chipEnter);
+      if (!siteIsBusy(x) && busySites.delete(x.id)) replay(node, "bal-breath", 700);
+    }
+    dirtySiteIds.clear();
+    if (dirtyLive) renderLive();
+    dirtyLive = false;
+  }
+  const offBalance = onBalance((kind, meta) => {
+    if (kind === "all") {
+      if (!sitesBox.isConnected) return;
+      if (!meta || meta.start || meta.done) {
+        const updateLive = dirtyLive || meta?.done;
+        cancelBalProgress();
+        renderSites();
+        if (updateLive) renderLive();
+      } else if (meta.siteId) {
+        dirtySiteIds.add(meta.siteId);
+        if (meta.id === balIdent()) dirtyLive = true;
+        if (!balFlushTimer && !balFlushRaf) balFlushTimer = setTimeout(() => {
+          balFlushTimer = 0;
+          balFlushRaf = requestAnimationFrame(flushBalProgress);
+        }, 180);
+      }
+      return;
+    }
     // 查完（手填余额可能已扣减）站点列表的余额跟着变；查询中只换余额这一块
     if (!liveBox.isConnected || !liveBox.querySelector(".pa-bal")) return;
     if (!BAL.busy) return render();
     renderLive();
   });
+  cleanups.push(() => { offBalance(); cancelBalProgress(); clearTimeout(wallet.timer); });
   for (const box of new Set([liveBox, sitesBox, optsBox])) box.addEventListener("click", onClick);
   for (const box of new Set([sitesBox, optsBox])) box.addEventListener("keydown", onKey);
   return { render };
@@ -21023,7 +21349,7 @@ function mountAux(page) {
           secretId = tempId;
         }
         if (!secretId) throw new Error("先填密钥");
-        list = await withSiteKey({ source: "custom", secretId, name: f("name").value.trim() || "渠道" }, () => fetchModelList({ source: "custom", url }));
+        list = await withSiteKey({ source: "custom", secretId, name: f("name").value.trim() || "渠道" }, () => fetchModelList({ source: "custom", url, secretId }));
       } catch (err) {
         toast(`获取模型列表失败：${err.message}`, "warning");
         return;
@@ -27724,7 +28050,15 @@ var applying = false;
 var handledChat = null;
 function chatKeyNow() {
   try {
-    return String(ctx().getCurrentChatId?.() || ctx().chatId || "");
+    const c = ctx();
+    const cid = String(c.getCurrentChatId?.() || c.chatId || "");
+    if (!cid) return "";
+    const actor = c.groupId != null
+      ? `g:${c.groupId}`
+      : c.characterId != null
+        ? `c:${c.characters?.[Number(c.characterId)]?.avatar ?? c.characterId}`
+        : "none";
+    return `${actor}\u0001${cid}`;
   } catch {
     return "";
   }

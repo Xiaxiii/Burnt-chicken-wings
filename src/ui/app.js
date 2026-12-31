@@ -1243,7 +1243,15 @@ var applying = false;
 var handledChat = null;
 function chatKeyNow() {
   try {
-    return String(ctx().getCurrentChatId?.() || ctx().chatId || "");
+    const c = ctx();
+    const cid = String(c.getCurrentChatId?.() || c.chatId || "");
+    if (!cid) return "";
+    const actor = c.groupId != null
+      ? `g:${c.groupId}`
+      : c.characterId != null
+        ? `c:${c.characters?.[Number(c.characterId)]?.avatar ?? c.characterId}`
+        : "none";
+    return `${actor}\u0001${cid}`;
   } catch {
     return "";
   }

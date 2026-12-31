@@ -3,6 +3,8 @@ var semanticReviewResults = new Map();
 var semanticReviewSeen = new Set();
 var semanticMainGenerating = false;
 var semanticAutoPending = false;
+var semanticPreGenSnap = null;
+var semanticAutoTimer = 0;
 function semanticReviewAvailable(c = ctx()) {
   const svc = typeof c.ChatCompletionService?.presetToGeneratePayload === "function" && typeof c.ChatCompletionService?.sendRequest === "function";
   // 2.11.23 副 API 选了站点时，主 API 是什么连接都可以
@@ -70,17 +72,19 @@ async function reviewReplySemantics(text, { signal, identity = null, rules = rep
     if (semanticReviewJob === job) semanticReviewJob = null;
   }
 }
-function scheduleSemanticReview() {
-  if (!semanticAutoPending) return;
-  semanticAutoPending = false;
+function scheduleSemanticReview(waitForReply) {
+  if (!semanticAutoPending || semanticMainGenerating) return;
   const c = ctx(), config = replyGuardConfig(), latest = latestReplyForCheck(c.chat);
+  const identity = semanticReplyIdentity(latest);
+  if (waitForReply && (!latest || identity === semanticPreGenSnap || !latest.message.mes.trim())) return;
+  semanticAutoPending = false;
   if (!config?.semanticAfterReply || !latest || !semanticReviewAvailable(c)) return;
-  const identity = semanticReplyIdentity(latest), text = latest.message.mes;
+  const text = latest.message.mes;
   if (semanticReviewSeen.has(identity) || text.length > SEMANTIC_REVIEW_LIMIT || !text.trim()) return;
-  semanticReviewSeen.add(identity);
-  while (semanticReviewSeen.size > 40) semanticReviewSeen.delete(semanticReviewSeen.values().next().value);
-  setTimeout(async () => {
+  semanticAutoTimer = setTimeout(async () => {
     if (identity !== semanticReplyIdentity() || semanticMainGenerating || !replyGuardConfig()?.semanticAfterReply) return;
+    semanticReviewSeen.add(identity);
+    while (semanticReviewSeen.size > 40) semanticReviewSeen.delete(semanticReviewSeen.values().next().value);
     try {
       const report = await reviewReplySemantics(text, { identity });
       if (report.verdict === "suspected") toast("语义审查发现疑似内部分析，可在「检查 → 回复」的 AI 语义审查中查看；请人工确认", "warning");
@@ -88,14 +92,22 @@ function scheduleSemanticReview() {
   }, 0);
 }
 function bindSemanticReview(on, events) {
-  on(events.GENERATION_STARTED, (type, options, dryRun) => { if (!dryRun) { semanticMainGenerating = false; semanticAutoPending = false; cancelSemanticReview(); } });
+  const reset = () => {
+    clearTimeout(semanticAutoTimer);
+    semanticMainGenerating = false;
+    semanticAutoPending = false;
+    cancelSemanticReview();
+  };
+  on(events.GENERATION_STARTED, (type, options, dryRun) => { if (!dryRun) reset(); });
   on(events.GENERATION_AFTER_COMMANDS, (type, options, dryRun) => {
     if (dryRun) return;
+    clearTimeout(semanticAutoTimer);
+    semanticPreGenSnap = semanticReplyIdentity();
     semanticMainGenerating = ctx().onlineStatus !== "no_connection";
     semanticAutoPending = semanticMainGenerating && !["quiet", "impersonate", "first_message", "continue"].includes(type);
   });
-  on(events.GENERATION_ENDED, () => { semanticMainGenerating = false; scheduleSemanticReview(); });
-  on(events.GENERATION_STOPPED, () => { semanticMainGenerating = false; semanticAutoPending = false; cancelSemanticReview(); });
-  for (const event of [events.CHAT_CHANGED, events.PRESET_CHANGED]) on(event, () => { semanticMainGenerating = false; semanticAutoPending = false; cancelSemanticReview(); });
-  cleanups.push(() => { cancelSemanticReview(); semanticReviewResults.clear(); semanticReviewSeen.clear(); });
+  on(events.GENERATION_ENDED, () => { semanticMainGenerating = false; scheduleSemanticReview(!!events.CHARACTER_MESSAGE_RENDERED); });
+  if (events.CHARACTER_MESSAGE_RENDERED) on(events.CHARACTER_MESSAGE_RENDERED, () => scheduleSemanticReview(true));
+  for (const event of [events.GENERATION_STOPPED, events.CHAT_CHANGED, events.PRESET_CHANGED]) on(event, reset);
+  cleanups.push(() => { reset(); semanticReviewResults.clear(); semanticReviewSeen.clear(); });
 }

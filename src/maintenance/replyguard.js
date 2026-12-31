@@ -237,18 +237,39 @@ var replyAutoFixed = null;
 var replyAutoFixPending = false;
 // 这一轮被手动停止过（停止和结束两个事件谁先到都不改）
 var replyAutoFixStopped = false;
-function scheduleReplyAutoFix() {
-  if (!replyAutoFixPending) return;
+var replyGenEpoch = 0;
+var replyAutoFixTimer = 0;
+var replyAutoFixChatKey = "";
+var replyAutoFixDoneSnap = null;
+var replyPreGen = null;
+function resetReplyAutoFix() {
+  replyGenEpoch++;
+  clearTimeout(replyAutoFixTimer);
   replyAutoFixPending = false;
-  if (!replyGuardConfig()?.autoFix) return;
-  // 等酒馆和其他扩展处理完这条消息（渲染、保存）再改
-  setTimeout(async () => {
+  replyPreGen = null;
+  replyAutoFixDoneSnap = null;
+}
+function scheduleReplyAutoFix(delay) {
+  if (!replyAutoFixPending || !replyGuardConfig()?.autoFix) return;
+  clearTimeout(replyAutoFixTimer);
+  const epoch = replyGenEpoch;
+  const valid = () => epoch === replyGenEpoch && !replyAutoFixStopped && replyChatKey() === replyAutoFixChatKey;
+  replyAutoFixTimer = setTimeout(async () => {
+    if (!valid() || !replyAutoFixPending) return;
     try {
       await refreshReplyWorld();
+      if (!valid() || !replyAutoFixPending) return;
       const found = jankTime("生成结束：自动修正检查", () => {
         const config = replyGuardConfig();
         const latest = latestReplyForCheck(ctx().chat);
-        if (!config?.autoFix || !latest || replyAutoFixStopped) return null;
+        if (!config?.autoFix || !latest) return null;
+        const snap = replyMessageSnapshot(latest.index);
+        // 流式终稿可能还没写入。重生成相同文本时也要识别新消息对象。
+        if (latest.message === replyPreGen?.message && snap === replyPreGen.snapshot) return null;
+        if (snap === replyAutoFixDoneSnap) return null;
+        replyAutoFixPending = false;
+        replyAutoFixDoneSnap = snap;
+        replyPreGen = null;
         const { rules } = replyRulesInUse(config);
         const reasoning = latest.message.extra?.reasoning;
         const layout = replyLayoutLazy(ctx().chat, latest.index, rules);
@@ -262,13 +283,14 @@ function scheduleReplyAutoFix() {
       if (!found) return;
       const { latest, report, plan } = found;
       const undo = await applyReplyFix(latest.index, plan, replyMessageSnapshot(latest.index));
+      if (!valid()) return;
       replyAutoFixed = { snapshot: undo.snapshot, report, undo, steps: plan.steps };
       const left = plan.after.issues.length;
       toast(`已自动修正这条回复：${plan.steps.join("；")}${left ? `。还有 ${left} 个问题要手动处理` : ""}。可在「检查 → 回复」里撤销`, left ? "warning" : "success");
     } catch (e) {
       console.warn("[焦香鸡翅] 自动修正失败", e);
     }
-  }, 300);
+  }, delay);
 }
 // 这条回复是不是刚被自动修正过、之后没再变
 function replyAutoFixFor(index) {
@@ -316,23 +338,44 @@ function bindReplyGuard(on, events) {
   on(events.GENERATION_AFTER_COMMANDS, prepareReplyGuard);
   on(events.GENERATION_AFTER_COMMANDS, (type, _options, dryRun) => {
     if (dryRun) return;
+    resetReplyAutoFix();
+    replyAutoFixChatKey = replyChatKey();
+    const latest = latestReplyForCheck(ctx().chat);
+    if (latest) replyPreGen = { message: latest.message, snapshot: replyMessageSnapshot(latest.index) };
     replyAutoFixPending = !["quiet", "impersonate", "first_message", "continue"].includes(type);
     replyAutoFixStopped = false;
   });
-  on(events.GENERATION_ENDED, scheduleReplyAutoFix);
-  // 手动停止的回复不完整，不自动改
-  on(events.GENERATION_STOPPED, () => { replyAutoFixPending = false; replyAutoFixStopped = true; });
-  on(events.CHAT_CHANGED, () => { replyAutoFixPending = false; replyAutoFixed = null; });
+  on(events.GENERATION_ENDED, () => scheduleReplyAutoFix(300));
+  if (events.CHARACTER_MESSAGE_RENDERED) on(events.CHARACTER_MESSAGE_RENDERED, () => scheduleReplyAutoFix(120));
+  on(events.GENERATION_STOPPED, () => { resetReplyAutoFix(); replyAutoFixStopped = true; });
+  on(events.CHAT_CHANGED, () => { resetReplyAutoFix(); replyAutoFixed = null; });
+  on(events.PRESET_CHANGED, resetReplyAutoFix);
+  on(events.GENERATION_STARTED, (_type, _options, dryRun) => { if (!dryRun) resetReplyAutoFix(); });
+  cleanups.push(resetReplyAutoFix);
   for (const ev of [events.CHAT_CHANGED, events.WORLDINFO_UPDATED, events.WORLDINFO_SETTINGS_UPDATED, events.CHARACTER_EDITED]) on(ev, markReplyWorldDirty);
   for (const ev of [events.CHAT_CHANGED, events.PRESET_CHANGED, events.GENERATION_STARTED, events.GENERATION_ENDED, events.GENERATION_STOPPED]) on(ev, clearReplyGuard);
   cleanups.push(clearReplyGuard);
 }
 
 // 修正标签：确认后改写这一楼的原文（及推理字段），保留修正前内容供撤销。
+function replyChatKey(c = ctx()) {
+  try {
+    const cid = String(c.getCurrentChatId?.() || c.chatId || "");
+    if (!cid) return "";
+    const actor = c.groupId != null
+      ? `g:${c.groupId}`
+      : c.characterId != null
+        ? `c:${c.characters?.[Number(c.characterId)]?.avatar ?? c.characterId}`
+        : "none";
+    return `${actor}\u0001${cid}`;
+  } catch {
+    return "";
+  }
+}
 function replyMessageSnapshot(index) {
   const c = ctx(), m = c.chat?.[index];
   if (!m) return null;
-  return JSON.stringify([String(c.getCurrentChatId?.() || c.chatId || ""), index, m.swipe_id ?? null, m.mes, m.extra?.reasoning ?? null]);
+  return JSON.stringify([replyChatKey(c), index, m.swipe_id ?? null, m.mes, m.extra?.reasoning ?? null]);
 }
 async function writeReplyMessage(index, mes, reasoning) {
   const c = ctx(), m = c.chat[index];
@@ -342,7 +385,10 @@ async function writeReplyMessage(index, mes, reasoning) {
     m.extra = m.extra || {};
     m.extra.reasoning = reasoning;
     const info = Array.isArray(m.swipe_info) && Number.isInteger(m.swipe_id) ? m.swipe_info[m.swipe_id] : null;
-    if (info?.extra) info.extra.reasoning = reasoning;
+    if (info) {
+      info.extra = info.extra || {};
+      info.extra.reasoning = reasoning;
+    }
   }
   c.updateMessageBlock?.(index, m);
   const ev = c.eventTypes || c.event_types;

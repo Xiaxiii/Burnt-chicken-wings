@@ -2,7 +2,10 @@
 // 支持：中转站（OneAPI / NewAPI 的 /dashboard/billing 接口）、OpenRouter、DeepSeek。
 // 用量按相邻两次记录相减：有累计用量的用累计用量，只有余额的取余额下降部分，充值不计入。
 // 2.11.12 all：正在「查全部站点」时，还没查完的连接（balIdent）；siteErr：查全部站点时失败的连接及原因
-var BAL = { busy: false, err: "", listeners: new Set(), all: null, siteErr: new Map() };
+var BAL = { busy: false, err: "", listeners: new Set(), all: null, siteErr: new Map(),
+  abort: null, batchExposureBlocked: false, batchExposureProbe: null, batchCorsOrigins: null };
+var balCorsProxyOff = false;
+var balRecCache = new Map();
 const BAL_KEEP = 7 * 864e5;
 const BAL_MAX = 400;
 // 2.9.1 余额显示可关：关掉后连接页不显示余额、不自动查询
@@ -13,8 +16,8 @@ function balSupported(source) {
   return source === "custom" || source === "openrouter" || source === "deepseek";
 }
 // 一条连接一份记录：类型 + 网址 + 密钥编号。2.11.4 站点填了系统访问令牌时查的是账户余额，同一站点的各个密钥共用一份：类型 + 站点 + 用户 ID
-function balIdent(live = liveConnection()) {
-  const acct = balAcctOf(live);
+function balIdent(live = liveConnection(), siteOpt = null) {
+  const acct = balAcctOf(live, siteOpt);
   if (acct) return [live.source, balOrigin(live.url), `acct:${acct.uid || ""}`].join("\u0001");
   return [live.source, (live.url || "").replace(/\/+$/, ""), live.secretId || ""].join("\u0001");
 }
@@ -24,20 +27,37 @@ function balOrigin(url) {
 // 2.11.4 账户余额：NewAPI / OneAPI 站点「个人设置」里生成的系统访问令牌，加上用户 ID。
 // 2.11.6 令牌存进酒馆密钥库（与中转站密钥同类，标签注明「系统访问令牌」），站点上只记编号，换设备、换浏览器都能用。
 // 酒馆版本较旧、没有密钥库时，仍只存在本浏览器（acct.localId）
-function balAcctOf(live = liveConnection()) {
+function balAcctOf(live = liveConnection(), siteOpt = null) {
   if (live?.source !== "custom") return null;
-  const site = balSiteOf(live);
+  const site = siteOpt || balSiteOf(live);
   return site?.acct && (site.acct.secretId || balAcctLocal(site)) ? site.acct : null;
 }
 function balAcctLocal(site) {
   return site?.acct ? getLocalKey({ id: `${site.id}.acct`, localId: site.acct.localId || `${site.id}.acct` }) : null;
 }
 // { value } 拿到令牌全文；{ secretId } 只有密钥库编号（酒馆不让读回时，查询经酒馆后台转发，令牌不出酒馆）
-async function balAcctToken(site) {
+// 三个 worker 共用首次权限探测。其余 worker 只等待权限结果，不共用密钥。
+async function balReveal(source, id, signal) {
+  if (!signal || getKeyCopy(id)) return revealSecret(source, id, { signal });
+  if (!BAL.batchExposureProbe) {
+    const first = revealSecret(source, id, { signal });
+    BAL.batchExposureProbe = first.then((res) => {
+      if (BAL.abort?.signal === signal) BAL.batchExposureBlocked = !!res.blocked;
+    });
+    return first;
+  }
+  await BAL.batchExposureProbe;
+  if (signal.aborted) throw new Error("已取消");
+  if (BAL.batchExposureBlocked) return { blocked: true };
+  const res = await revealSecret(source, id, { signal });
+  if (res.blocked && !signal.aborted) BAL.batchExposureBlocked = true;
+  return res;
+}
+async function balAcctToken(site, signal = null) {
   const a = site?.acct;
   if (!a) return {};
   if (a.secretId) {
-    const got = await revealSecret("custom", a.secretId);
+    const got = await balReveal("custom", a.secretId, signal);
     return got.value ? { value: got.value, secretId: a.secretId } : { secretId: a.secretId };
   }
   const v = balAcctLocal(site);
@@ -92,19 +112,28 @@ function balAcctUpload() {
 function balStoreKey(id) {
   return `presetAtelier:balance:${userHandle()}:${id}`;
 }
-function balRecords(live = liveConnection()) {
+function balRecords(live = liveConnection(), siteOpt = null) {
   try {
-    const v = JSON.parse(localStorage.getItem(balStoreKey(balIdent(live))) || "[]");
-    return Array.isArray(v) ? v : [];
+    const sk = balStoreKey(balIdent(live, siteOpt));
+    const raw = localStorage.getItem(sk) || "";
+    const hit = balRecCache.get(sk);
+    if (hit && hit.raw === raw) return hit.list;
+    const v = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(v) ? v : [];
+    balRecCache.set(sk, { raw, list });
+    return list;
   } catch {
     return [];
   }
 }
-function balSave(live, list) {
+function balSave(live, list, siteOpt = null) {
   const cut = Date.now() - BAL_KEEP;
   const keep = list.filter((r) => r.t >= cut).slice(-BAL_MAX);
   try {
-    localStorage.setItem(balStoreKey(balIdent(live)), JSON.stringify(keep));
+    const sk = balStoreKey(balIdent(live, siteOpt));
+    const raw = JSON.stringify(keep);
+    localStorage.setItem(sk, raw);
+    balRecCache.set(sk, { raw, list: keep });
   } catch {}
 }
 // 2.11.3 余额记录随站点导出、导入。site：{ source, url }；secretId：这把密钥在酒馆密钥库里的编号
@@ -147,9 +176,9 @@ function onBalance(fn) {
   BAL.listeners.add(fn);
   return () => BAL.listeners.delete(fn);
 }
-function balEmit(kind) {
+function balEmit(kind, meta = null) {
   for (const fn of BAL.listeners) {
-    try { fn(kind); } catch {}
+    try { fn(kind, meta); } catch {}
   }
 }
 // 站点某个密钥只存在本浏览器里时的全文（旧版酒馆没有密钥库）
@@ -169,110 +198,142 @@ async function balKey(live) {
 // 2.8.8 浏览器拦下（跨域）时，中转站经酒馆后台查询：借用酒馆拉取模型列表的接口（/status），
 // 网址末尾加「#」，酒馆拼上的「/models」落在 # 之后不发出，请求的就是余额接口本身；secret_id 指定用当前连接的密钥。
 // 酒馆收到站点的非 2xx 时只回 { error: true }，看不到状态码，按「站点返回错误」处理。返回 null 表示这条路走不通
-async function balViaST(url, live, headers = null) {
+async function balViaST(url, live, headers = null, signal = null, ms = 8000) {
   // 2.11.12 查的不是当前连接（live.site）又没有密钥库编号时，酒馆会用当前连接的密钥，不能发给别的站点；附加请求头自带令牌时除外
   if (live.site && !live.secretId && !/^Authorization:/im.test(headers || "")) return null;
   let r;
   try {
-    r = await cleanFetch(stUrl("api/backends/chat-completions/status"), {
+    r = await fetchWithTimeout(stUrl("api/backends/chat-completions/status"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
       body: JSON.stringify({ chat_completion_source: "custom", custom_url: `${url}#`, custom_include_headers: headers || undefined, ...live.secretId ? { secret_id: live.secretId } : {} }),
       cache: "no-store"
-    });
-  } catch {
+    }, ms, signal, readSiteJson);
+  } catch (e) {
+    if (signal?.aborted) throw e;
     return null;
   }
   if (!r.ok) return null;
-  const d = await r.json().catch(() => null);
+  const d = r.data;
   if (!d || d.error === true) return { failed: true };
   return { data: d };
 }
 // 先直接请求；浏览器拦下（跨域）时，中转站经酒馆后台查询，其他再试酒馆的转发（config.yaml 打开 enableCorsProxy 才有）
-async function balFetch(url, key, live = null) {
-  // 读不到密钥全文（allowKeysExposure 为 false）时，中转站只走酒馆后台，密钥不出酒馆
-  if (!key) {
-    const via = live?.source === "custom" ? await balViaST(url, live) : null;
-    if (via?.data) return via.data;
-    throw new Error(via?.failed ? "站点返回错误（经酒馆转发）" : live?.site ? "取不到这个站点的密钥" : "取不到当前连接的密钥");
-  }
+const balCorsError = "请求被浏览器拦截（站点不允许跨域）；可在酒馆 config.yaml 打开 enableCorsProxy 后重试";
+function balBudget(signal, deadline, ms) {
+  if (signal?.aborted) throw new Error("已取消");
+  const left = deadline - Date.now();
+  if (left <= 0) throw new Error("查询超时");
+  return Math.min(ms, left);
+}
+async function balFetch(url, key, live = null, signal = null, route = {}) {
+  const budget = (ms) => balBudget(signal, route.deadline ?? Infinity, ms);
+  const origin = balOrigin(url);
+  const cors = signal && signal === BAL.abort?.signal ? BAL.batchCorsOrigins : null;
   const opt = { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }, cache: "no-store" };
   let r;
-  try {
-    r = await fetch(url, opt);
-  } catch {
-    if (live?.source === "custom") {
-      const via = await balViaST(url, live);
-      if (via?.data) return via.data;
-      if (via?.failed) throw new Error("站点返回错误（经酒馆转发）");
-    }
+  const skipDirect = live?.source === "custom" && !route.direct && cors?.has(origin);
+  const direct = async () => {
+    const ms = budget(6000);
     try {
-      r = await fetch(stUrl("proxy/" + url), opt);
-    } catch {
+      const response = await fetchWithTimeout(url, opt, ms, signal, readSiteJson);
+      route.direct = true;
+      return response;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      route.direct = false;
+      cors?.add(origin);
+    }
+  };
+  if (key && !skipDirect) r = await direct();
+  if (!r && live?.source === "custom") {
+    const via = await balViaST(url, live, null, signal, budget(8000));
+    if (via?.data) return via.data;
+    if (via?.failed) {
+      // 同源的不同密钥可能有不同权限。转发失败时给尚未直连的分组一次机会。
+      if (skipDirect && key && route.direct == null) r = await direct();
+      if (!r) throw new Error("站点返回错误（经酒馆转发）");
+    }
+  }
+  if (!r) {
+    if (!key) throw new Error(live?.site ? "取不到这个站点的密钥" : "取不到当前连接的密钥");
+    if (balCorsProxyOff) throw new Error(balCorsError);
+    const ms = budget(8000);
+    try {
+      r = await fetchWithTimeout(stUrl("proxy/" + url), opt, ms, signal, readSiteJson);
+    } catch (e) {
+      if (signal?.aborted) throw e;
       throw new Error("请求被浏览器拦截（站点不允许跨域）");
     }
-    if (r.status === 404) throw new Error("请求被浏览器拦截（站点不允许跨域）；可在酒馆 config.yaml 打开 enableCorsProxy 后重试");
+    if (r.status === 404) {
+      balCorsProxyOff = true;
+      throw new Error(balCorsError);
+    }
   }
   if (r.status === 401 || r.status === 403) throw new Error("密钥无效或无权查询余额");
   if (!r.ok) throw new Error(`站点返回 ${r.status}`);
-  const d = await r.json().catch(() => null);
+  const d = r.data;
   if (!d) throw new Error("站点返回的不是余额数据");
   return d;
 }
 const balNum = (v) => typeof v === "number" && isFinite(v) ? v : typeof v === "string" && v.trim() && isFinite(+v) ? +v : null;
 // 中转站：/v1/dashboard/billing/subscription 给额度上限，/v1/dashboard/billing/usage 给累计用量（单位：美分）
-async function balRelay(base, key, live = null) {
+async function balRelay(base, key, live = null, signal = null) {
+  const deadline = Date.now() + 15000;
+  const route = { deadline };
+  const get = (url) => balFetch(url, key, live, signal, route);
   const u = new URL(base);
   const path = u.pathname.replace(/\/+$/, "");
   const roots = [...new Set([u.origin + path, u.origin + "/v1", u.origin])];
   let lastErr = null;
   for (const root of roots) {
     try {
-      const sub = await balFetch(`${root}/dashboard/billing/subscription`, key, live);
+      const sub = await get(`${root}/dashboard/billing/subscription`);
       const hard = balNum(sub.hard_limit_usd ?? sub.system_hard_limit_usd);
       if (hard == null) throw new Error("站点没有余额接口");
       const end = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
       const start = new Date(Date.now() - 99 * 864e5).toISOString().slice(0, 10);
       let used = null;
       try {
-        const us = await balFetch(`${root}/dashboard/billing/usage?start_date=${start}&end_date=${end}`, key, live);
+        const us = await get(`${root}/dashboard/billing/usage?start_date=${start}&end_date=${end}`);
         const cents = balNum(us.total_usage);
         if (cents != null) used = cents / 100;
-      } catch {}
+      } catch { balBudget(signal, deadline, 0); }
       // 不限额度的令牌，上限是一个极大的数
       if (hard >= 1e7) return { bal: null, used, cur: "$", unlimited: true };
       return { bal: used != null ? hard - used : hard, used, cur: "$" };
     } catch (e) {
       lastErr = e;
       // 一个地址被拦截（如该路径 404 时不带跨域头），其余地址照样试
-      if (/无效/.test(e.message)) break;
+      balBudget(signal, deadline, 0);
+      if (/无效/.test(e.message) || /经酒馆转发/.test(e.message) && (root.includes("/v1") || root === u.origin)) break;
     }
   }
   // 2.9.3 没有 /dashboard/billing 的 NewAPI 站点：再试令牌用量接口 /api/usage/token（额度单位按站点的 quota_per_unit 折算，默认 500000 = $1）
   try {
-    const d = (await balFetch(`${u.origin}/api/usage/token`, key, live))?.data;
+    const d = (await get(`${u.origin}/api/usage/token`))?.data;
     const left = balNum(d?.total_available), spent = balNum(d?.total_used);
     if (left != null || d?.unlimited_quota) {
       let per = 5e5;
-      try { per = balNum((await balFetch(`${u.origin}/api/status`, key, live))?.data?.quota_per_unit) || per; } catch {}
+      try { per = balNum((await get(`${u.origin}/api/status`))?.data?.quota_per_unit) || per; } catch { balBudget(signal, deadline, 0); }
       const used = spent != null ? spent / per : null;
       if (d.unlimited_quota) return { bal: null, used, cur: "$", unlimited: true };
       return { bal: left / per, used, cur: "$" };
     }
-  } catch {}
+  } catch { balBudget(signal, deadline, 0); }
   if (/经酒馆转发/.test(lastErr?.message || "")) throw new Error(key ? "浏览器拦截了直接请求（站点不允许跨域），经酒馆转发也未查到余额" : "经酒馆转发查询，站点未返回余额");
   throw lastErr && !/站点返回 404/.test(lastErr.message) ? lastErr : new Error("站点没有余额接口（仅支持 OneAPI / NewAPI 类中转站）");
 }
-async function balQueryRaw(live, key) {
+async function balQueryRaw(live, key, signal) {
   if (live.source === "openrouter") {
-    const d = (await balFetch("https://openrouter.ai/api/v1/credits", key)).data || {};
+    const d = (await balFetch("https://openrouter.ai/api/v1/credits", key, live, signal)).data || {};
     const total = balNum(d.total_credits);
     const used = balNum(d.total_usage);
     if (total == null) throw new Error("OpenRouter 没有返回余额");
     return { bal: total - (used || 0), used, cur: "$" };
   }
   if (live.source === "deepseek") {
-    const d = await balFetch("https://api.deepseek.com/user/balance", key);
+    const d = await balFetch("https://api.deepseek.com/user/balance", key, live, signal);
     const info = (d.balance_infos || []).find((x) => x.currency === "CNY") || (d.balance_infos || [])[0];
     const bal = balNum(info?.total_balance);
     if (bal == null) throw new Error("DeepSeek 没有返回余额");
@@ -280,31 +341,37 @@ async function balQueryRaw(live, key) {
   }
   if (live.source === "custom") {
     if (!live.url) throw new Error(live.site ? "站点没有网址" : "当前连接没有网址");
-    return balRelay(live.url, key, live);
+    return balRelay(live.url, key, live, signal);
   }
   throw new Error("此连接类型没有余额接口");
 }
 // 2.11.4 账户余额：/api/user/self 给剩余额度 quota、已用额度 used_quota；/api/status 给换算单位（quota_per_unit，默认 500000 = $1）。
 // 令牌放在 Authorization，用户 ID 放在 New-Api-User（NewAPI 要求）。浏览器拦下（跨域）时经酒馆后台转发：这两项写进附加请求头，盖过酒馆自己的 Authorization
-async function balAccount(live, acct, tok) {
+async function balAccount(live, acct, tok, signal = null) {
+  const cors = signal && signal === BAL.abort?.signal ? BAL.batchCorsOrigins : null;
   const origin = balOrigin(live.url);
   const uidHead = acct.uid ? { "New-Api-User": String(acct.uid) } : {};
   const get = async (path, headers, viaHeaders = headers) => {
     let r = null;
     // 读不回令牌全文时不直接请求，只经酒馆后台转发
-    if (!path.startsWith("/api/user/") || tok.value) {
-      try { r = await fetch(origin + path, { headers: { Accept: "application/json", ...headers }, cache: "no-store" }); } catch {}
+    if ((!path.startsWith("/api/user/") || tok.value) && !cors?.has(origin)) {
+      try {
+        r = await fetchWithTimeout(origin + path, { headers: { Accept: "application/json", ...headers }, cache: "no-store" }, 6000, signal, readSiteJson);
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        cors?.add(origin);
+      }
     }
     if (r) {
       if (r.status === 401 || r.status === 403) throw new Error("系统访问令牌或用户 ID 不对");
       if (!r.ok) throw new Error(`站点返回 ${r.status}`);
-      const d = await r.json().catch(() => null);
+      const d = r.data;
       if (!d) throw new Error("站点返回的不是账户数据");
       return d;
     }
     // 经酒馆转发：令牌在密钥库里时由酒馆按编号取出放进 Authorization，只附加用户 ID；否则令牌写进附加请求头
     const yaml = Object.entries(viaHeaders).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n");
-    const via = await balViaST(origin + path, path.startsWith("/api/user/") && tok.secretId ? { ...live, secretId: tok.secretId } : live, yaml || "{}");
+    const via = await balViaST(origin + path, path.startsWith("/api/user/") && tok.secretId ? { ...live, secretId: tok.secretId } : live, yaml || "{}", signal);
     if (via?.data) return via.data;
     throw new Error(via?.failed ? "站点拒绝了查询（经酒馆转发），请核对系统访问令牌和用户 ID" : "请求被浏览器拦截，经酒馆转发也未成功");
   };
@@ -323,10 +390,10 @@ async function balAccount(live, acct, tok) {
   return { bal: n(q), used: u != null ? n(u) : null, cur: rate ? "¥" : "$", acct: true };
 }
 // 查一条连接并记下，失败时抛出。getKey：取密钥全文，返回 { value } / { blocked } / {}
-async function balRun(live, getKey, gen = false) {
-  const acct = balAcctOf(live);
+async function balRun(live, getKey, gen = false, { signal = null, site: siteOpt = null } = {}) {
+  const acct = balAcctOf(live, siteOpt);
   let r;
-  if (acct) r = await balAccount(live, acct, await balAcctToken(balSiteOf(live)));
+  if (acct) r = await balAccount(live, acct, await balAcctToken(siteOpt || balSiteOf(live), signal), signal);
   else {
     const k = await getKey();
     // 中转站读不到密钥时改由酒馆后台查询；其他类型仍需密钥全文
@@ -334,14 +401,14 @@ async function balRun(live, getKey, gen = false) {
       if (k.blocked) throw new Error("酒馆不允许读取密钥（config.yaml 中 allowKeysExposure 为 false）");
       if (!k.value) throw new Error(!live.site ? "取不到当前连接的密钥" : live.secretId ? "取不到这个站点的密钥" : "没有保存密钥，点站点名填写");
     }
-    r = await balQueryRaw(live, k.value || null);
+    r = await balQueryRaw(live, k.value || null, signal);
   }
-  const list = balRecords(live);
+  if (signal?.aborted) throw new Error("已取消");
+  const list = balRecords(live, siteOpt);
   const rec = { t: Date.now(), bal: r.bal, used: r.used, cur: r.cur, gen: gen || undefined, unl: r.unlimited || undefined, acct: r.acct || undefined };
-  list.push(rec);
-  balSave(live, list);
-  balDeductManual(live, list[list.length - 2], rec);
-  BAL.siteErr.delete(balIdent(live));
+  balSave(live, [...list, rec], siteOpt);
+  balDeductManual(live, list.at(-1), rec, siteOpt);
+  BAL.siteErr.delete(balIdent(live, siteOpt));
   return r;
 }
 // 查一次并记下。gen：生成结束后自动查的（用于「上一轮」）
@@ -375,57 +442,84 @@ function balTargets(sites = settings().sites || []) {
     if (!balSupported(site.source)) continue;
     for (const k of siteMulti(site) ? site.keys : [site]) {
       const live = balLiveOf(site, k);
-      const id = balIdent(live);
+      const id = balIdent(live, site);
       if (seen.has(id)) continue;
       seen.add(id);
-      out.push({ site, k, live, id, name: siteMulti(site) && !balAcctOf(live) ? `${site.name}·${keyName(site, k)}` : site.name });
+      out.push({ site, k, live, id, name: siteMulti(site) && !balAcctOf(live, site) ? `${site.name}·${keyName(site, k)}` : site.name });
     }
   }
   return out;
 }
 // 站点某个密钥在「查全部站点」中的状态：{ busy, err }
 function balSiteState(site, k = siteKey(site)) {
-  const id = balIdent(balLiveOf(site, k));
+  const id = balIdent(balLiveOf(site, k), site);
   return { busy: !!BAL.all?.has(id), err: BAL.siteErr.get(id) || "" };
 }
-// 同时查 3 个。返回 { sites: 站点数, ok: 查到的连接数, bad: [{ name, why }] }。
-// 2.11.15 BAL.all 记着正在查的连接：查全部站点时已在查询中返回 null；查单个站点（编辑窗口保存后）时跳过已在查的
+function balFinishBatch(aborted) {
+  BAL.all = null;
+  BAL.abort = null;
+  BAL.batchExposureBlocked = false;
+  BAL.batchExposureProbe = null;
+  BAL.batchCorsOrigins = null;
+  balEmit("all", { done: true, aborted });
+}
+function balStopAll() {
+  if (!BAL.abort) return false;
+  BAL.abort.abort();
+  balFinishBatch(true);
+  return true;
+}
+// 保存单站也可能触发查询，共用在途批次，过滤已经在查的目标。
 async function balQueryTargets(list) {
   list = list.filter((t) => !BAL.all?.has(t.id));
   const bad = [];
   let ok = 0, i = 0;
-  if (!BAL.all) BAL.all = new Set();
+  if (!BAL.abort) {
+    BAL.abort = new AbortController();
+    BAL.all = new Set();
+    BAL.batchExposureBlocked = false;
+    BAL.batchCorsOrigins = new Set();
+  }
+  const batchAbort = BAL.abort;
+  const signal = batchAbort.signal;
   for (const t of list) { BAL.all.add(t.id); BAL.siteErr.delete(t.id); }
-  balEmit("all");
+  balEmit("all", { start: true });
   const cur = balIdent();
   const worker = async () => {
-    while (i < list.length) {
+    while (!signal.aborted && i < list.length) {
       const t = list[i++];
+      const until = Date.now() + 5000;
+      while (!signal.aborted && typeof isModelFetchBusy === "function" && isModelFetchBusy() && Date.now() < until) {
+        await sleep(150);
+      }
+      if (signal.aborted) break;
       try {
         await balRun(t.live, async () => {
           const v = balLocalKey(t.site, t.k);
-          return v ? { value: v } : t.k.secretId ? revealSecret(t.site.source, t.k.secretId) : {};
-        });
+          return v ? { value: v } : t.k.secretId ? balReveal(t.site.source, t.k.secretId, signal) : {};
+        }, false, { signal, site: t.site });
+        if (signal.aborted) break;
         ok++;
         if (t.id === cur && BAL.errFor === cur) BAL.err = "";
       } catch (e) {
+        if (signal.aborted) break;
         const why = e.message || String(e);
         BAL.siteErr.set(t.id, why);
         bad.push({ name: t.name, why });
       } finally {
-        BAL.all?.delete(t.id);
-        if (!BAL.all?.size) BAL.all = null;
-        balEmit("all");
+        if (batchAbort === BAL.abort) {
+          BAL.all.delete(t.id);
+          balEmit("all", { siteId: t.site.id, id: t.id });
+        }
       }
     }
   };
   try {
     await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));
   } finally {
-    if (!BAL.all?.size) BAL.all = null;
-    balEmit("all");
+    if (batchAbort === BAL.abort && !BAL.all.size) balFinishBatch(false);
   }
-  return { sites: new Set(list.map((x) => x.site.id)).size, ok, bad };
+  return { sites: new Set(list.map((x) => x.site.id)).size, ok, bad, aborted: signal.aborted };
 }
 async function balQueryAll() {
   if (BAL.all) return null;
@@ -441,8 +535,8 @@ function balSiteOf(live = liveConnection()) {
   const url = (live.url || "").replace(/\/+$/, "");
   return settings().sites.find((x) => x.source === live.source && (live.source !== "custom" || (x.url || "").replace(/\/+$/, "") === url)) || null;
 }
-function balDeductManual(live, prev, rec) {
-  const mb = balSiteOf(live)?.manualBalance;
+function balDeductManual(live, prev, rec, siteOpt) {
+  const mb = (siteOpt || balSiteOf(live))?.manualBalance;
   if (!mb || !prev || prev.t < mb.at || rec.acct) return;
   const spent = balSpent(prev, rec);
   if (!(spent > 0)) return;
@@ -468,7 +562,7 @@ function balSetManual(site, text) {
 }
 // 站点列表里显示的余额：手填的优先，其次这个站点（当前密钥，或传入的分组 k）最近一次查到的余额
 function balSiteText(site, k = siteKey(site)) {
-  const rec = balRecords(balLiveOf(site, k)).at(-1);
+  const rec = balRecords(balLiveOf(site, k), site).at(-1);
   // 2.11.4 查得到账户余额时，以查到的为准
   if (rec?.acct && rec.bal != null) return fmtMoney(rec.bal, rec.cur);
   const mb = site.manualBalance;
@@ -516,7 +610,11 @@ function balanceSummary(live = liveConnection()) {
   };
 }
 function balClear(live = liveConnection()) {
-  try { localStorage.removeItem(balStoreKey(balIdent(live))); } catch {}
+  try {
+    const sk = balStoreKey(balIdent(live));
+    localStorage.removeItem(sk);
+    balRecCache.delete(sk);
+  } catch {}
   BAL.err = "";
   balEmit();
 }
@@ -528,6 +626,7 @@ function fmtMoney(v, cur = "$") {
 }
 // 生成结束后自动查（设置里打开时）；10 秒内不重复
 function bindBalanceWatch(on, et2) {
+  if (typeof cleanups !== "undefined") cleanups.push(() => { balStopAll(); balRecCache.clear(); });
   setTimeout(() => balAcctUpload().catch(() => {}), 3e3);
   on(et2.GENERATION_ENDED, () => {
     if (!settings().balanceAuto || !balShown()) return;

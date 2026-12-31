@@ -24,25 +24,29 @@ function trashPruneList(raw, now = Date.now(), days = TRASH_DAYS) {
 function emitTrashChanged() {
   try { window.dispatchEvent(new CustomEvent("pa-trash-changed")); } catch {}
 }
+function trashStorageKey() {
+  const u = typeof userHandle === "function" ? userHandle() : "default-user";
+  return u === "default-user" ? TRASH_KEY : `${TRASH_KEY}:${u}`;
+}
 function trashLoad() {
   try {
-    const raw = JSON.parse(localStorage.getItem(TRASH_KEY) || "[]");
+    const raw = JSON.parse(localStorage.getItem(trashStorageKey()) || "[]");
     const { kept, expired } = trashPruneList(raw);
     if (expired.length && typeof trashBlobDel === "function") {
       for (const x of expired) if (x.inIdb) trashBlobDel(x.id);
     }
-    if (kept.length !== (Array.isArray(raw) ? raw.length : 0)) localStorage.setItem(TRASH_KEY, JSON.stringify(kept));
+    if (kept.length !== (Array.isArray(raw) ? raw.length : 0)) localStorage.setItem(trashStorageKey(), JSON.stringify(kept));
     return kept;
   } catch { return []; }
 }
 function trashSave(list) {
   const capped = (Array.isArray(list) ? list : []).slice(0, 80);
   try {
-    localStorage.setItem(TRASH_KEY, JSON.stringify(capped));
+    localStorage.setItem(trashStorageKey(), JSON.stringify(capped));
   } catch {
     // localStorage 满时剥离较旧条目的内联大块数据，优先保留索引与最新项
     const slim = capped.slice(0, 40).map((x, idx) => (idx > 6 && !x.inIdb && x.bytes > 8192 ? { ...x, data: null } : x));
-    try { localStorage.setItem(TRASH_KEY, JSON.stringify(slim)); } catch {}
+    try { localStorage.setItem(trashStorageKey(), JSON.stringify(slim)); } catch {}
   }
   emitTrashChanged();
 }

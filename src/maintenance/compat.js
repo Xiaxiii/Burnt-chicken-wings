@@ -13,7 +13,7 @@ var PROVIDERS = [
   {
     id: "baibaoku", name: "柏宝库（后端）", repo: "baibai-git/baibaoku", reviewed: ["0.6.4"], backendOnly: true,
     probe: async () => {
-      const r = await fetchWithTimeout(stUrl("api/plugins/baibaoku/v1/status"), { headers: ctx().getRequestHeaders?.() || {} });
+      const r = await fetchWithTimeout(stUrl("api/plugins/baibaoku/v1/status"), { cache: "no-store", headers: ctx().getRequestHeaders?.() || {} }, 3000);
       if (!r.ok) return { ok: false, status: r.status };
       const j = await r.json().catch(() => null);
       return { ok: !!j?.data?.installed, version: j?.data?.version || null };
@@ -29,7 +29,7 @@ var PROVIDERS = [
     match: (x) => x.manifest?.display_name === "鸡尾酒+" || /^cocktail-plus$/i.test(x.base),
     running: () => !!globalThis.__cocktailPlusLoaded,
     probe: async () => {
-      const r = await fetchWithTimeout(stUrl("api/plugins/cocktail-plus/probe"), { method: "POST", headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} }, body: "{}" });
+      const r = await fetchWithTimeout(stUrl("api/plugins/cocktail-plus/probe"), { cache: "no-store", method: "POST", headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} }, body: "{}" }, 3000);
       if (!r.ok) return { ok: false, status: r.status };
       const j = await r.json().catch(() => null);
       return { ok: !!j?.ok, version: j?.version || null, earlyBridge: j?.earlyBridge ?? null };
@@ -60,15 +60,6 @@ function providerAreas() {
     cocktail: { charList: so ? !!(so.enabled && so.prefetchEnabled) : null, render: null, writes: null },
     cocktailPlus: { settingsRead: null, charList: null, extPreload: null, writes: null }
   };
-}
-async function fetchWithTimeout(url, init = {}, ms = 3000) {
-  const ac = typeof AbortController === "function" ? new AbortController() : null;
-  const t = ac ? setTimeout(() => ac.abort(), ms) : null;
-  try {
-    return await fetch(url, { cache: "no-store", ...init, signal: ac?.signal });
-  } finally {
-    if (t) clearTimeout(t);
-  }
 }
 async function discoverExtensions() {
   const r = await fetch(stUrl("api/extensions/discover"), { headers: ctx().getRequestHeaders?.() || {} });

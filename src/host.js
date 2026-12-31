@@ -467,16 +467,18 @@ async function storeKey(source, key, label) {
   if (!secretKey) throw new Error("不支持的连接类型");
   const before = (await readSecretState())[secretKey];
   const prevActive = Array.isArray(before) ? before.find((x) => x.active)?.id || null : null;
-  const id = await mods.secrets.writeSecret(secretKey, key, label);
+  const id = await mods.secrets.writeSecret(secretKey, key, label, { activate: false });
   if (typeof id !== "string" || !id) throw new Error("酒馆没有保存这个密钥，请检查网络或酒馆后台");
   setKeyCopy(id, key);
   if (prevActive && prevActive !== id) await activateSecret(secretKey, prevActive);
   return id;
 }
 // 切换「使用中」的密钥，并确认真的切过去了（酒馆的 rotateSecret 出错时不会报错）
-async function activateSecret(secretKey, id, knownList) {
-  const cur = knownList ?? (await readSecretState())[secretKey];
-  if (Array.isArray(cur) && cur.find((x) => x.active)?.id === id) return;
+async function activateSecret(secretKey, id, { skipPreRead = false } = {}) {
+  if (!skipPreRead) {
+    const cur = (await readSecretState())[secretKey];
+    if (Array.isArray(cur) && cur.some((x) => x.active && x.id === id)) return;
+  }
   if (!await rotateSecretQuiet(secretKey, id)) await mods.secrets.rotateSecret(secretKey, id);
   const after = (await readSecretState())[secretKey];
   if (!Array.isArray(after) || after.find((x) => x.active)?.id !== id) throw new Error("切换密钥没有成功");
@@ -486,12 +488,12 @@ async function activateSecret(secretKey, id, knownList) {
 // 这里直接调换密钥的接口，不触发重新加载；需要连接时由调用方自己连。接口不可用时返回 false，改用 rotateSecret
 async function rotateSecretQuiet(secretKey, id) {
   try {
-    const r = await cleanFetch(stUrl("api/secrets/rotate"), {
+    const r = await fetchWithTimeout(stUrl("api/secrets/rotate"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
       body: JSON.stringify({ key: secretKey, id }),
       cache: "no-cache"
-    });
+    }, 8000);
     return r.ok;
   } catch {
     return false;
@@ -510,37 +512,27 @@ async function dropKey(source, id) {
 }
 // 2.5.0 取出已保存密钥的全文：先用本浏览器留的那份；没有再问酒馆，酒馆要在 config.yaml 打开 allowKeysExposure 才给。
 // 返回 { value } 拿到了；{ blocked: true } 酒馆不让看；{} 其他原因没拿到
-async function revealSecret(source, id) {
+async function revealSecret(source, id, { signal = null } = {}) {
   const secretKey = SOURCES[source]?.secret;
   if (!secretKey || !id) return {};
   const copy = getKeyCopy(id);
   if (copy) return { value: copy };
-  if (typeof mods.secrets?.findSecret === "function") {
-    try {
-      const v = await mods.secrets.findSecret(secretKey, id);
-      if (typeof v === "string" && v) {
-        setKeyCopy(id, v);
-        return { value: v };
-      }
-    } catch {}
-  }
-  // 旧版没有 findSecret，或者它吞掉了原因：直接问酒馆后台，看是不是被拒绝
   try {
-    const r = await cleanFetch(stUrl("api/secrets/find"), {
+    const r = await fetchWithTimeout(stUrl("api/secrets/find"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
       body: JSON.stringify({ key: secretKey, id }),
       cache: "no-cache"
-    });
+    }, 6000, signal, readSiteJson);
     if (r.ok) {
-      const d = await r.json().catch(() => ({}));
+      const d = r.data;
       if (typeof d?.value === "string" && d.value) {
         setKeyCopy(id, d.value);
         return { value: d.value };
       }
       return {};
     }
-    return { blocked: r.status === 403 || r.status === 401 };
+    return r.status === 403 || r.status === 401 ? { blocked: true } : {};
   } catch {
     return {};
   }
@@ -637,7 +629,7 @@ async function applyConnectionNow(site, { connect = true } = {}) {
     const state = await readSecretState();
     const list = state[src.secret];
     if (Array.isArray(list) && list.some((x) => x.id === site.secretId)) {
-      await activateSecret(src.secret, site.secretId, list);
+      if (!list.some((x) => x.active && x.id === site.secretId)) await activateSecret(src.secret, site.secretId, { skipPreRead: true });
     } else if (getLocalKey(site)) {
       const id = await mods.secrets.writeSecret(src.secret, getLocalKey(site), site.name);
       if (typeof id !== "string" || !id) throw new Error("酒馆没有保存这个密钥");
@@ -679,12 +671,26 @@ async function applyConnectionNow(site, { connect = true } = {}) {
 }
 // 未保存的连接只在本次页面会话记下拉取结果。
 var liveModelRefresh = null;
+function matchesLiveKey(site, key, live) {
+  if (!site || !key || !live) return false;
+  if ((key.secretId || null) === (live.secretId || null)) return true;
+  return !siteMulti(site) && !key.secretId && (!key.modelsSecretId || key.modelsSecretId === (live.secretId || null));
+}
 function refreshedLiveModelOptions(live) {
   const s = settings();
-  const site = s.sites?.find((x) => x.id === s.activeSiteId);
-  if (sameModelEndpoint(site, live)) {
-    const key = siteMulti(site) && live.secretId ? site.keys.find((k) => k.secretId === live.secretId) : siteKey(site);
-    if (key?.modelsFetched && (key.secretId || null) === live.secretId) return key.models;
+  const active = s.sites?.find((x) => x.id === s.activeSiteId);
+  const pickKey = (site) => (siteMulti(site) && live.secretId ? site.keys.find((k) => k.secretId === live.secretId) : siteKey(site));
+  let site = sameModelEndpoint(active, live) ? active : null;
+  if (!site) {
+    site = (s.sites || []).find((x) => {
+      if (!sameModelEndpoint(x, live)) return false;
+      const k = pickKey(x);
+      return !!(k?.modelsFetched && matchesLiveKey(x, k, live));
+    }) || null;
+  }
+  if (site) {
+    const key = pickKey(site);
+    if (key?.modelsFetched && matchesLiveKey(site, key, live)) return key.models;
   }
   return sameModelConnection(liveModelRefresh, live) ? liveModelRefresh.models : null;
 }
@@ -718,6 +724,10 @@ function setLiveModel(model) {
   if (!src || !model) return;
   if (source === "custom") {
     $("#custom_model_id").val(model).trigger("input");
+    if (mods.openai?.oai_settings && mods.openai.oai_settings.custom_model !== model) {
+      mods.openai.oai_settings.custom_model = model;
+      ctx().saveSettingsDebounced?.();
+    }
     const refreshed = refreshedLiveModelOptions(liveConnection());
     if (refreshed) replaceCustomModelOptions(refreshed, model);
     else setSelect("#model_custom_select", model);
@@ -733,12 +743,12 @@ async function waitConnect(ms) {
   return waitOnline(Math.max(0, ms - (Date.now() - t0)));
 }
 // 只为本站的密钥和状态接口保留原生 fetch。扩展加载前已被包装时，从同源空白页取回。
+const isNativeSiteFetch = (fn) => typeof fn === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(fn));
 let nativeSiteFetch;
 function cleanFetch(url, options) {
   if (!nativeSiteFetch) {
-    const isNative = (fn) => typeof fn === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(fn));
     const original = window.fetch;
-    if (isNative(original)) {
+    if (isNativeSiteFetch(original)) {
       nativeSiteFetch = original.bind(window);
     } else {
       const frame = document.createElement("iframe");
@@ -746,7 +756,7 @@ function cleanFetch(url, options) {
       try {
         document.documentElement.append(frame);
         const fetchFn = frame.contentWindow?.fetch;
-        if (!isNative(fetchFn)) throw new Error("无法获取原生请求接口，请检查其他扩展");
+        if (!isNativeSiteFetch(fetchFn)) throw new Error("无法获取原生请求接口，请检查其他扩展");
         nativeSiteFetch = fetchFn.bind(window);
       } finally {
         frame.remove();
@@ -756,83 +766,120 @@ function cleanFetch(url, options) {
   return nativeSiteFetch(url, options);
 }
 
-async function fetchModelList(site) {
-  // 不把其他连接留下的代理、密码或附加请求头发给这个站点。
-  const body = { chat_completion_source: site.source };
-  if (site.source === "custom") body.custom_url = site.url;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  let data;
+async function fetchWithTimeout(url, opts = {}, ms = 15000, parentSignal = null, read = null) {
+  const ac = new AbortController();
+  const onParentAbort = () => ac.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) ac.abort();
+    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = setTimeout(() => ac.abort(), ms);
   try {
-    const r = await cleanFetch(stUrl("api/backends/chat-completions/status"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
-      body: JSON.stringify(body),
-      cache: "no-cache",
-      signal: controller.signal
-    });
-    if (!r.ok) throw new Error(`酒馆返回 ${r.status}`);
-    data = await r.json();
+    const response = await cleanFetch(url, { ...opts, signal: ac.signal });
+    return read ? await read(response) : response;
   } catch (e) {
-    if (controller.signal.aborted) throw new Error("拉取模型列表超时（15 秒），请稍后重试");
-    if (e.name === "SyntaxError") throw new Error("站点未返回模型列表，请检查网址和密钥");
+    if (ac.signal.aborted) {
+      throw new Error(parentSignal?.aborted ? "已取消" : `请求超时（${Math.round(ms / 1000)}秒）`);
+    }
     throw e;
   } finally {
     clearTimeout(timer);
+    if (parentSignal) parentSignal.removeEventListener("abort", onParentAbort);
   }
-  const raw = [data?.data, data?.data?.data, data?.models, data].find(Array.isArray);
-  const list = [...new Set((raw || []).map((m) => typeof m === "string" ? m : m?.id || m?.name).filter((m) => typeof m === "string" && m.trim()))];
-  if (!raw || data?.error && !list.length) throw new Error("站点未返回模型列表，请检查网址和密钥");
-  return list;
+}
+// 超时和取消要覆盖响应正文，避免只收到响应头时一直等下去。
+async function readSiteJson(r) {
+  let data = null;
+  if (r.ok) {
+    try { data = await r.json(); } catch (e) { if (e.name !== "SyntaxError") throw e; }
+  }
+  return { ok: r.ok, status: r.status, data };
+}
+var modelFetchBusy = 0;
+function isModelFetchBusy() {
+  return modelFetchBusy > 0;
+}
+async function fetchModelList(site) {
+  if (site.source === "custom" && /\/chat\/completions\/?$/i.test(String(site.url || "").trim())) {
+    throw new Error("网址不要包含 /chat/completions，请填到 /v1");
+  }
+  const body = { chat_completion_source: site.source };
+  if (site.source === "custom") body.custom_url = site.url;
+  // 缺少酒馆请求头接口且 fetch 已被改写时，沿用旧版隔离请求，仅靠安静切键选择密钥。
+  const isolated = !ctx().getRequestHeaders && !isNativeSiteFetch(window.fetch);
+  if (!isolated && sameModelEndpoint(site, liveConnection())) {
+    const s = mods.openai?.oai_settings || {};
+    if (s.reverse_proxy) {
+      body.reverse_proxy = s.reverse_proxy;
+      body.proxy_password = s.proxy_password;
+    }
+    if (site.source === "custom" && s.custom_include_headers) body.custom_include_headers = s.custom_include_headers;
+  }
+  if (!isolated && site.secretId) body.secret_id = site.secretId;
+  if (!site.secretId && site.source === "custom") {
+    const local = getLocalKey(site);
+    if (local && !/^\s*Authorization\s*:/im.test(body.custom_include_headers || "")) {
+      body.custom_include_headers = [body.custom_include_headers, `Authorization: Bearer ${local}`].filter(Boolean).join("\n");
+    }
+  }
+  modelFetchBusy++;
+  try {
+    const r = await fetchWithTimeout(stUrl("api/backends/chat-completions/status"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() || {} },
+      body: JSON.stringify(body),
+      cache: "no-cache"
+    }, isolated ? 15000 : 20000, null, readSiteJson);
+    if (!r.ok) throw new Error(`酒馆返回 ${r.status}`);
+    const data = r.data;
+    const raw = [data?.data, data?.data?.data, data?.models, data].find(Array.isArray);
+    const list = [...new Set((raw || []).map((m) => typeof m === "string" ? m : m?.id || m?.name).filter((m) => typeof m === "string" && m.trim()))];
+    if (!raw || data?.error && !list.length) throw new Error("站点未返回模型列表，请检查网址和密钥");
+    return list;
+  } finally {
+    modelFetchBusy--;
+  }
 }
 // 同一批使用相同来源，整批排队，只在最后恢复原密钥。单次请求也走这条队列。
 var siteKeyRequest = Promise.resolve();
-function withSiteKeys(views, fn) {
-  const next = siteKeyRequest.then(() => withSiteKeysNow(views, fn));
+function withSiteKeys(site, keys, fn) {
+  const next = siteKeyRequest.then(() => withSiteKeysNow(site, keys, fn));
   siteKeyRequest = next.catch(() => {});
   return next;
 }
-async function withSiteKey(site, fn) {
-  const [result] = await withSiteKeys([site], fn);
-  if (result.error) throw result.error;
-  return result.value;
+function withSiteKey(site, fn) {
+  return withSiteKeys(site, [site], async (useKey) => {
+    await useKey(site);
+    return fn(site);
+  });
 }
-async function withSiteKeysNow(views, fn) {
-  const secret = SOURCES[views[0]?.source]?.secret;
-  const rotate = secret && mods.secrets?.rotateSecret && views.some((v) => v.secretId);
+async function withSiteKeysNow(site, keys, fn) {
+  const secret = SOURCES[site.source]?.secret;
+  const rotate = secret && mods.secrets?.rotateSecret && keys.some((k) => k.secretId);
   const list = rotate ? (await readSecretState())[secret] : null;
   const active = (items) => Array.isArray(items) ? items.find((x) => x.active)?.id : null;
   const original = active(list);
   let current = original;
-  const results = [];
+  const useKey = async (k) => {
+    const id = k.secretId || original;
+    if (!rotate || !id || current === id) return;
+    if (!Array.isArray(list) || !list.some((x) => x.id === id)) throw new Error(`「${site.name || "站点"}」的密钥在酒馆密钥库中已不存在，请重新填写`);
+    await activateSecret(secret, id, { skipPreRead: true });
+    current = id;
+  };
   try {
-    for (const view of views) {
-      try {
-        const id = view.secretId || original;
-        if (rotate && id) {
-          if (!Array.isArray(list) || !list.some((x) => x.id === id)) throw new Error(`「${view.name || "站点"}」的密钥在酒馆密钥库中已不存在，请重新填写`);
-          if (current !== id) {
-            await activateSecret(secret, id, mods.secrets.secret_state[secret]);
-            current = id;
-          }
-        }
-        results.push({ value: await fn(view) });
-      } catch (error) {
-        results.push({ error });
-      }
-    }
+    return await fn(useKey);
   } finally {
     if (original && current !== original) {
       try {
         // 请求期间用户可能手动换了密钥，不能覆盖他的选择。
         const fresh = (await readSecretState())[secret];
-        if (active(fresh) === current) await activateSecret(secret, original, fresh);
+        if (active(fresh) === current) await activateSecret(secret, original, { skipPreRead: true });
       } catch (e) {
         toast(`没能切回原来在用的密钥，请到酒馆的 API 设置里检查：${e.message}`, "error");
       }
     }
   }
-  return results;
 }
 async function waitOnline(ms) {
   const t0 = Date.now();
@@ -895,7 +942,7 @@ function tx(store, mode, fn) {
 }
 async function trashBlobPut(id, data) {
   try {
-    await tx("trash", "readwrite", (s) => s.put({ id, data, at: Date.now() }));
+    await tx("trash", "readwrite", (s) => s.put({ id, user: userHandle(), data, at: Date.now() }));
     return true;
   } catch {
     return false;
@@ -904,16 +951,33 @@ async function trashBlobPut(id, data) {
 async function trashBlobGet(id) {
   try {
     const rec = await tx("trash", "readonly", (s) => s.get(id));
-    return rec ? rec.data : null;
+    return rec && backupMine(rec) ? rec.data ?? null : null;
   } catch {
     return null;
   }
 }
 async function trashBlobDel(id) {
-  try { await tx("trash", "readwrite", (s) => s.delete(id)); } catch {}
+  try {
+    await tx("trash", "readwrite", (s) => {
+      const req = s.get(id);
+      req.onsuccess = () => { if (req.result && backupMine(req.result)) s.delete(id); };
+    });
+  } catch {}
 }
 async function trashBlobClear() {
-  try { await tx("trash", "readwrite", (s) => s.clear()); } catch {}
+  const u = userHandle();
+  try {
+    await tx("trash", "readwrite", (s) => {
+      const req = s.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const rec = cursor.value;
+        if ((rec.user || "default-user") === u) cursor.delete();
+        cursor.continue();
+      };
+    });
+  } catch {}
 }
 // 旧版没有记账号的备份，只给默认账号看
 function backupMine(b) {
