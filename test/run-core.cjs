@@ -809,3 +809,5 @@ require("./compat-floor.cjs");
 require("./batch-rename-core.cjs");
 require("./scheme-world-core.cjs");
 require("./scheme-world-runtime.cjs");
+
+require("./preset-diff-core.cjs");

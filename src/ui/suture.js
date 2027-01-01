@@ -1255,7 +1255,7 @@ function mountSuture(page, app) {
       try { fileRegex = st.srcType === "file" && st.fileKind === "preset" ? presetRegexList(st.fileDraft).length : 0; } catch {}
       const menuItems = [
         ...(fileRegex ? [{ label: "缝合文件中的正则", sub: `文件中有 ${fileRegex} 条正则`, value: "regex" }] : []),
-        { label: "搬到新版", sub: "只搬走旧版里自己缝入的条目，按原位置放进新版", value: "migrate" }
+        { label: "搬到新版", sub: "对比开关和正文，找回缝入的条目", value: "migrate" }
       ];
       const v = await pickBox("工具", menuItems, { cls: "pa-pop-rich" });
       if (v === "regex") return regexSuture();
@@ -1274,33 +1274,32 @@ function mountSuture(page, app) {
       renderDst();
     }
   });
-  // 2.12.17 选旧版、新版：一个窗口两个下拉框，可一键互换。默认按来源、目标填好
-  async function pickVersions(title, oldName, newName) {
-    const names = listPresets();
-    const opt = (cur) => `<option value="">（选一个预设）</option>${names.map((n) => `<option value="${esc(n)}"${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("")}`;
-    const body = el(`<div class="pa-form pa-verpick">
-        <label class="pa-field"><span>旧版</span><select class="pa-select" data-v="old">${opt(oldName)}</select></label>
-        <button type="button" class="pa-btn pa-btn-s pa-verswap" data-v="swap">⇄ 互换</button>
-        <label class="pa-field"><span>新版</span><select class="pa-select" data-v="new">${opt(newName)}</select></label>
-      </div>`);
-    body.querySelector("[data-v=swap]").addEventListener("click", () => {
-      const a = body.querySelector("[data-v=old]"), b = body.querySelector("[data-v=new]");
-      [a.value, b.value] = [b.value, a.value];
-    });
-    return sheet({ title, place: "center", body, noFocus: true, actions: [{ label: "取消", value: null }, { label: "下一步", kind: "primary", validate: (w) => {
-      const o = w.querySelector("[data-v=old]").value, n = w.querySelector("[data-v=new]").value;
-      if (!o || !n) { toast("请选好旧版和新版"); return false; }
-      if (o === n) { toast("旧版和新版是同一个预设"); return false; }
-      return true;
-    }, value: (w) => ({ old: w.querySelector("[data-v=old]").value, neu: w.querySelector("[data-v=new]").value }) }] });
-  }
-  // 搬到新版：来源、目标都是预设且不同时直接比对；否则先选旧版、新版
   async function migrateAsk() {
-    const src = st.srcType === "preset" ? st.srcPreset : null;
+    const files = st.fileKind === "preset" && st.fileDraft ? [st.fileDraft] : [];
+    const src = st.srcType === "preset" ? st.srcPreset : st.srcType === "file" ? files[0] : null;
     const dst = st.dstType === "preset" ? focusPreset() : null;
-    if (src && dst && src !== dst) return migrate(src, dst);
-    const r = await pickVersions("搬到新版", src, dst);
-    if (r) return migrate(r.old, r.neu);
+    try {
+      let versions = src && dst && src !== dst ? [src, dst] : await pickVersions(src, dst, files, readSourceFile);
+      while (versions) {
+        const [old, neu] = versions;
+        const result = await openPresetDiff({
+          oldDraft: presetDiffSnapshot(old), newDraft: presetDiffSnapshot(neu),
+          pick: () => pickVersions(old, neu, files, readSourceFile)
+        });
+        if (result?.saved) {
+          if (focusPreset() === result.saved) {
+            if (st.dstType !== "preset") setDstType("preset");
+            st.marker = null;
+            dstPicker.refresh();
+            renderDst();
+          }
+          renderSrc();
+          if (result.deps.size) await offerDisplayRegex(result.source, getDraft(result.saved), result.deps);
+          return;
+        }
+        versions = result === "swap" ? [neu, old] : result;
+      }
+    } catch (err) { toast("无法对比预设：" + err.message, "error"); }
   }
   // 已选条目清单：跨预设、世界书、粘贴选的都在这里，可以单独去掉
   async function pickedSheet() {
@@ -1331,16 +1330,12 @@ function mountSuture(page, app) {
     const mem = sd.order.map((o) => o.identifier).filter((x) => sd.groupOf(x) === g && !sd.isMarker(x));
     return mem.length && mem.every((x) => picked.has(x)) ? { key: `${sd.name}|${g}`, name: sd.group(g)?.name || "分组" } : null;
   }
-  // spec（1.6.0 搬到新版用）：{ entries: [{ src, marker, hook }] }，每条可以有自己的位置；不传时用左边选中的条目和右边选的位置
-  async function review(spec = null) {
+  // 常规缝合只读取当前选择，预设对比使用自己的只读快照与预览。
+  async function review() {
     const d = target();
-    let entries;
-    if (spec) entries = spec.entries.map((e) => ({ ...e, marker: fixPlace(d, e.marker) || { at: "top" } }));
-    else {
-      const marker = fixPlace(d, st.marker);
-      if (!marker) return renderDst();
-      entries = [...st.picked.values()].map((src) => ({ src, marker }));
-    }
+    const selectedMarker = fixPlace(d, st.marker);
+    if (!selectedMarker) return renderDst();
+    const entries = [...st.picked.values()].map(src => ({ src, marker: selectedMarker }));
     if (!entries.length) return;
     const tgtProf = profilePreset(d);
     const previewRev = d.rev;
@@ -1354,7 +1349,7 @@ function mountSuture(page, app) {
       return posCache.get(k);
     };
     const srcProfs = /* @__PURE__ */ new Map();
-    const items = entries.map(({ src, marker, hook, enabled }) => {
+    const items = entries.map(({ src, marker }) => {
       let desc = null;
       if (src.srcDraft && src.srcId) {
         try {
@@ -1365,8 +1360,8 @@ function mountSuture(page, app) {
         }
       }
       // 缝后开关默认与来源条目一致：来源开着就勾选，关着就不勾选（看条目自身开关，不看分组总开关）
-      const from = enabled ?? (src.srcDraft && src.srcId ? src.srcDraft.order.find((o) => o.identifier === src.srcId)?.enabled !== false : true);
-      return { src: { ...src, sections: desc?.inside || [] }, desc, choice: hook ? { hook: true } : {}, autoHook: !!spec && !hook, manual: null, enabled: from, srcEnabled: from, srcGroup: spec ? null : wholeGroupOf(src), pos: posOf(marker) };
+      const from = src.srcDraft && src.srcId ? src.srcDraft.order.find((o) => o.identifier === src.srcId)?.enabled !== false : true;
+      return { src: { ...src, sections: desc?.inside || [] }, desc, choice: {}, manual: null, enabled: from, srcEnabled: from, srcGroup: wholeGroupOf(src), pos: posOf(marker) };
     });
     // 缝来的格式条目要靠来源预设的显示正则美化；目标没有对应正则时提醒，缝完可一起缝正则
     const regexDeps = /* @__PURE__ */ new Map();
@@ -1393,7 +1388,7 @@ function mountSuture(page, app) {
     }, []));
     const grpDefault = groupKeys.length ? "keep" : "none";
     const grpOpts = [...(groupKeys.length ? [["keep", `保留原分组`]] : []), ["none", "不分组"], ["new", "放入新分组"]];
-    const grpRow = gid || !single || spec ? "" : `<div class="pa-tc-field pa-grp-row"><span class="pa-tc-k">归入分组</span>
+    const grpRow = gid || !single ? "" : `<div class="pa-tc-field pa-grp-row"><span class="pa-tc-k">归入分组</span>
                 <input type="hidden" data-g="grp" value="${grpDefault}">
                 <div class="pa-seg pa-seg-s pa-grp-seg" role="radiogroup" aria-label="归入分组">
                     ${grpOpts.map(([val, lbl]) => `<button type="button" role="radio" class="${val === grpDefault ? "on" : ""}" aria-checked="${val === grpDefault}" data-grp-opt="${val}">${esc(lbl)}</button>`).join("")}
@@ -1490,8 +1485,6 @@ function mountSuture(page, app) {
         console.warn("[焦香鸡翅] 思维链检查失败", e);
         it.hook = { status: "skip", on: false, text: "思维链检查出错，已跳过" };
       }
-      // 搬到新版：没有缝合记录的条目，原预设的思维链读取过它就默认接入
-      if (it.autoHook && it.choice.hook === void 0) it.choice.hook = !!it.hook.on;
       // 1.4.1：默认不接入（每接入一条，思维链就多一问，思考时间变长）；推荐与否见 hook.on，由顶部「推荐接入」一键勾选
       it.hookOn = it.hook.status === "hook" && !!it.choice.hook;
       if (it.hookOn && it.hook.mode === "text") it.choice.textTarget = it.hook.cotId;
@@ -1752,7 +1745,7 @@ function mountSuture(page, app) {
       rerender(art, it);
       paintHookBar();
     });
-    const ok = await sheet({ title: spec?.title || `缝合 ${items.length} 条到「${d.name}」`, body, wide: true, noFocus: true, actions: [{ label: "取消", value: null }, {
+    const ok = await sheet({ title: `缝合 ${items.length} 条到「${d.name}」`, body, wide: true, noFocus: true, actions: [{ label: "取消", value: null }, {
       label: "确认缝合",
       kind: "primary",
       validate: () => {
@@ -1785,7 +1778,7 @@ function mountSuture(page, app) {
     const inits = [];
     const hooked = [];
     const hookedIdx = /* @__PURE__ */ new Set();
-    mutate(d, spec ? "搬到新版" : `缝合 ${items.length} 条`, (x) => {
+    mutate(d, `缝合 ${items.length} 条`, (x) => {
       const build = (it) => {
         const t2 = it.pos.t;
         const content = it.manual ?? it.finalContent ?? it.plan.content;
@@ -1845,18 +1838,12 @@ function mountSuture(page, app) {
       items.forEach((it, i) => rec.stitched.push({ id: newIds[i], at: Date.now(), ...(hookedIdx.has(i) ? { cot: 1 } : {}) }));
       for (const r of rec.stitched) delete r.from;
     });
-    if (!spec) st.picked.clear();
+    st.picked.clear();
     // 下次接着往后缝：落在新分组里就放在这组后面，否则接在最后一条后面
     const lastNew = newIds[newIds.length - 1];
     st.marker = !gid && d.groupOf(lastNew) ? fixPlace(d, { at: "block", id: lastNew }) : { at: "row", id: lastNew };
     toast(`已缝合 ${newIds.length} 条${hooked.length ? `，${hooked.length} 条接入思维链` : ""}${inits.length ? `，初始化条目已添加变量 ${inits.join("、")}` : ""}`, "success");
-    for (const [sd, set] of regexDeps) {
-      const names = [...set].map((i) => presetRegexList(sd)[i]?.scriptName || "未命名正则");
-      const go = await sheet({ place: "center", title: "一起缝显示正则？", body: `<p class="pa-p">刚缝入的条目要求特定输出格式，来源「${esc(sd.name)}」用正则「${esc(names.join("」「"))}」将其显示为美化。目标预设缺少对应正则，不缝入则聊天中只显示原文。</p><p class="pa-hint">下一步打开正则缝合，已预选这几条。</p>`, actions: [{ label: "以后再说", value: false }, { label: "去缝正则", kind: "primary", value: true }] });
-      if (go) {
-        try { await presetRegexDialog(sd, d, { preselect: [...set] }); } catch (err) { toast("正则缝制失败：" + err.message, "error"); }
-      }
-    }
+    for (const [sd, set] of regexDeps) await offerDisplayRegex(sd, d, set);
     if (gid) toggleOpen(d, `dst:${d.name}`, gid, true);
     st.highlight = new Set(newIds);
     renderSrc();
@@ -2044,65 +2031,12 @@ function mountSuture(page, app) {
       toast("撤销失败：" + e.message, "error");
     }
   }
-  // ---- 1.6.0 搬到新版：来源 = 旧版，目标 = 新版。把旧版里缝进去的条目按原位置搬过去
-  async function migrate(oldName, newName) {
-    if (!oldName || !newName) return;
-    if (oldName === newName) return toast("旧版和新版是同一个预设");
-    const neu = getDraft(newName);
-    const old = getDraft(oldName);
-    const rec = new Map((old.preset.extensions?.presetAtelier?.stitched || []).map((r) => [r.id, r]));
-    const norm = (x) => String(x || "").replace(/\s+/g, "");
-    const newIds = new Set(neu.order.map((o) => o.identifier));
-    const newContent = new Set(neu.preset.prompts.map((p) => norm(p.content)).filter(Boolean));
-    const newByName = new Map(neu.preset.prompts.map((p) => [p.name, p.identifier]));
-    const order = old.order.map((o) => o.identifier);
-    const inNew = (id) => newIds.has(id) && !rec.has(id) ? id : (() => {
-      const nm = old.prompt(id)?.name;
-      const hit = nm && newByName.get(nm);
-      return hit && !rec.has(id) ? hit : null;
-    })();
-    const cands = [];
-    order.forEach((id, i) => {
-      if (old.isMarker(id)) return;
-      const p = old.prompt(id);
-      if (!p) return;
-      const recorded = rec.has(id);
-      // 新版里已经有（同 id 或正文完全一样）的，不用搬
-      if (newContent.has(norm(p.content)) && norm(p.content)) return;
-      if (!recorded && (newIds.has(id) || newByName.has(p.name))) return;
-      // 位置：往前找最近一个新版里也有的条目，放在它后面
-      let anchor = null;
-      for (let j = i - 1; j >= 0 && !anchor; j--) anchor = inNew(order[j]);
-      const og = old.groupOf(id), ag = anchor ? neu.groupOf(anchor) : null;
-      const sameGroup = og && anchor && old.group(og)?.name === neu.group(ag)?.name;
-      const marker = !anchor ? { at: "top" } : ag && !sameGroup ? { at: "block", id: anchor } : { at: "row", id: anchor };
-      cands.push({ id, p, recorded, marker, on: recorded, hook: !!rec.get(id)?.cot });
-    });
-    if (!cands.length) return toast(`「${old.name}」中没有找到需要搬到「${neu.name}」的条目`);
-    const body = el(`<div>
-      <p class="pa-p">从「${esc(old.name)}」搬到「${esc(neu.name)}」。有缝合记录的条目已勾选；没有记录、但新版中没有的条目未勾选，可能是后来添加的，也可能是作者在新版中删除的，需自行核对。</p>
-      <div class="pa-mig">${cands.map((c, i) => `<label class="pa-crow${c.on ? " on" : ""}"><input type="checkbox" data-i="${i}" ${c.on ? "checked" : ""}>
-        <span class="pa-crow-main"><b>${esc(c.p.name || c.id)}</b><span class="pa-crow-tags">${c.recorded ? '<span class="pa-chip pa-chip-cot">缝合记录</span>' : '<span class="pa-chip">新版中没有</span>'}${c.hook ? '<span class="pa-chip">原先接入思维链</span>' : ""}<span class="pa-chip pa-chip-dim">${esc(placeText(neu, fixPlace(neu, c.marker) || { at: "top" }))}</span></span></span></label>`).join("")}</div>
-      <p class="pa-hint">下一步会打开缝合预览，可逐条检查写法和思维链。早于 1.6.0 缝合的条目没有记录，只能按「新版中没有」找出。</p></div>`);
-    body.addEventListener("change", (e) => {
-      const i = e.target.dataset.i;
-      if (i == null) return;
-      cands[Number(i)].on = e.target.checked;
-      e.target.closest(".pa-crow").classList.toggle("on", e.target.checked);
-    });
-    const ok = await sheet({ title: `搬到新版：找到 ${cands.length} 条`, body, wide: true, noFocus: true, actions: [{ label: "⇄ 互换新旧", value: "swap" }, { label: "取消", value: null }, { label: "下一步：预览", kind: "primary", value: true }] });
-    if (ok === "swap") return migrate(newName, oldName);
-    if (!ok) return;
-    const pick = cands.filter((c) => c.on);
-    if (!pick.length) return toast("没有勾选条目");
-    // 预览写进「到」那一栏的预设：选的新版不是它时，先把目标换成新版
-    if (st.dstType !== "preset") setDstType("preset");
-    if (focusPreset() !== neu.name) { st.marker = null; setFocusPreset(neu.name); }
-    await review({
-      title: `搬 ${pick.length} 条到「${neu.name}」`,
-      // 开关沿用旧版里的状态（旧版保留了几种文风只开一种，搬过去也只开那一种）
-      entries: pick.map((c) => ({ src: { name: c.p.name, content: c.p.content, prompt: c.p, from: old.name, srcDraft: old, srcId: c.id }, marker: c.marker, hook: c.hook || void 0, enabled: old.order.find((o) => o.identifier === c.id)?.enabled !== false }))
-    });
+  async function offerDisplayRegex(sd, d, set) {
+    const names = [...set].map((i) => presetRegexList(sd)[i]?.scriptName || "未命名正则");
+    const go = await sheet({ place: "center", title: "一起缝显示正则？", body: `<p class="pa-p">刚缝入的条目要求特定输出格式，来源「${esc(sd.name)}」用正则「${esc(names.join("」「"))}」将其显示为美化。目标预设缺少对应正则，不缝入则聊天中只显示原文。</p><p class="pa-hint">下一步打开正则缝合，已预选这几条。</p>`, actions: [{ label: "以后再说", value: false }, { label: "去缝正则", kind: "primary", value: true }] });
+    if (go) {
+      try { await presetRegexDialog(sd, d, { preselect: [...set] }); } catch (err) { toast("正则缝制失败：" + err.message, "error"); }
+    }
   }
   const off = onDraftChange((name, kind) => {
     if (kind !== "status" && name === focusPreset() && draftViewVisible(page) && st.dstType === "preset") renderDst();

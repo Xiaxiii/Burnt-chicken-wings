@@ -366,7 +366,7 @@ async function copyText(text, input = null) {
 function sheet(opt) {
   return new Promise((resolve) => {
     // place：省略时手机上从底部升起、电脑上居中（大窗口）；"center" 屏幕中间偏上的小卡片；"pop" 贴着 anchor 弹出的菜单
-    const place = opt.place === "pop" && opt.anchor ? "pop" : opt.place === "center" ? "center" : (!opt.wide && !opt.cls?.includes("picker") ? "auto" : "");
+    const place = opt.fixed ? "" : opt.place === "pop" && opt.anchor ? "pop" : opt.place === "center" ? "center" : (!opt.wide && !opt.cls?.includes("picker") ? "auto" : "");
     const fullM = place !== "pop" && (!!opt.wide || /\bpa-sheet-(tall|edit)\b/.test(opt.cls || ""));
     const wrap = el(`<div class="pa-sheet-mask${place ? ` pa-mask-${place}` : ""}${fullM ? " pa-mask-full-m" : ""}"><div class="pa-sheet ${opt.wide ? "pa-sheet-wide" : ""}${place ? ` pa-sheet-${place}` : ""}${fullM ? " pa-sheet-full-m" : ""}${opt.cls ? ` ${opt.cls}` : ""}" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(opt.title)}">
             ${place !== "pop" ? '<div class="pa-sheet-grab" role="button" tabindex="0" aria-label="上滑或点击展开全屏" aria-expanded="false" title="上滑或点击展开全屏"><i></i></div>' : ""}
@@ -414,6 +414,11 @@ function sheet(opt) {
     let snap0 = null, asking = false;
     const dismiss = async () => {
       if (asking) return;
+      if (opt.beforeDismiss) {
+        asking = true;
+        try { if (!await opt.beforeDismiss()) return; }
+        finally { asking = false; }
+      }
       if (opt.guardDirty && snap0 !== null && snap() !== snap0) {
         asking = true;
         const saveBtn = acts.querySelector(".pa-btn-primary");
@@ -523,7 +528,7 @@ function sheet(opt) {
     if (place === "pop") placePop(wrap, opt.anchor, opt.popWidth);
     opt.onMount?.(wrap);
     // 2.15.0 内容多到要在框里滚的弹窗：桌面端下沿延伸到合适高度，移动端大窗直接铺满当前面板高度
-    if (place !== "pop") {
+    if (!opt.fixed && place !== "pop") {
       const sh = wrap.querySelector(".pa-sheet");
       const grab = wrap.querySelector(".pa-sheet-grab");
       const head = wrap.querySelector(".pa-sheet-head");
@@ -1143,11 +1148,12 @@ function menuIcon(label) {
   const key = { "＋": "plus", "+": "plus", "↑": "arrowUp", "↓": "arrowDown" }[m[1]];
   return { text: t.slice(m[0].length), icon: `<span class="pa-mi" aria-hidden="true">${ICON[key]}</span>` };
 }
-async function pickBox(title, items, { hint = "", anchor = recentAnchor(), cls = "" } = {}) {
+async function pickBox(title, items, { hint = "", anchor = recentAnchor(), cls = "", mobileSheet = false } = {}) {
   const body = el(`<div>${hint ? `<p class="pa-hint">${esc(hint)}</p>` : ""}<div class="pa-pick"></div></div>`);
   const list = body.querySelector(".pa-pick");
   let resolveFn;
-  const pop = !!anchor && !hint && items.length <= 9;
+  const drawer = mobileSheet && window.innerWidth < 760;
+  const pop = !!anchor && !drawer && (mobileSheet || (!hint && items.length <= 9));
   // 先填好选项再弹出，贴按钮时才量得准高度
   // item.pair：一行放两个短按钮（如 ↑ 上移、↓ 下移），值写成 "序号.0" / "序号.1"；item.danger：删除类，标危险色、前面隔一条线
   // 2.11.26 开头的「＋」「↑」「↓」换成画的图标：成对的放在文字前，单独一行的放在右边
@@ -1155,12 +1161,12 @@ async function pickBox(title, items, { hint = "", anchor = recentAnchor(), cls =
     if (it.pair) return `<div class="pa-pick-pair">${it.pair.map((p, j) => { const L = menuIcon(p.label); return `<button class="pa-pick-item" data-v="${i}.${j}">${L.icon}<span class="pa-pick-label">${esc(L.text)}</span></button>`; }).join("")}</div>`;
     const L = menuIcon(it.label);
     const hmode = it.holdDelete ? (it.holdDelete === "hard" ? "hard" : "soft") : "";
-    return `<button class="pa-pick-item${it.danger ? " pa-pick-danger" : ""}${L.icon ? " pa-has-mi" : ""}${hmode ? ` pa-hdel${hmode === "hard" ? " pa-hdel-hard" : ""}` : ""}" data-v="${i}"${hmode ? ` data-hdel="${hmode}"${it.holdLabel ? ` data-hdel-label="${esc(it.holdLabel)}"` : ""}` : ""}><span class="pa-pick-label">${esc(L.text)}</span>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}${L.icon}</button>`;
+    return `<button ${it.disabled ? "disabled" : ""} class="pa-pick-item${it.current ? " is-current" : ""}${it.danger ? " pa-pick-danger" : ""}${L.icon ? " pa-has-mi" : ""}${hmode ? ` pa-hdel${hmode === "hard" ? " pa-hdel-hard" : ""}` : ""}" data-v="${i}"${it.current ? ' aria-current="true"' : ""}${hmode ? ` data-hdel="${hmode}"${it.holdLabel ? ` data-hdel-label="${esc(it.holdLabel)}"` : ""}` : ""}><span class="pa-pick-label">${esc(L.text)}</span>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}${it.current ? `<span class="pa-pdiff-tick">${ICON.check}</span>` : L.icon}</button>`;
   }).join("") || '<p class="pa-hint">无可选项</p>';
-  const p = sheet({ title, body, place: pop ? "pop" : "center", anchor, sheetClass: cls, actions: pop ? [] : [{ label: "取消", value: null }], onMount: (w) => {
+  const p = sheet({ title, body, place: pop ? "pop" : "center", anchor, fixed: drawer, sheetClass: [cls, mobileSheet ? "pa-pdiff-menu" : "", drawer ? "pa-pdiff-drawer" : ""].join(" "), actions: pop ? [] : [{ label: "取消", value: null }], onMount: (w) => {
     list.addEventListener("click", (e) => {
       const b = e.target.closest("[data-v]");
-      if (!b) return;
+      if (!b || b.disabled) return;
       const [i, j] = b.dataset.v.split(".");
       resolveFn(j === undefined ? items[Number(i)].value : items[Number(i)].pair[Number(j)].value);
       w._close(null);
@@ -1171,6 +1177,7 @@ async function pickBox(title, items, { hint = "", anchor = recentAnchor(), cls =
     picked = v;
   };
   await p;
+  if (mobileSheet && anchor?.isConnected) anchor.focus({ preventScroll: true });
   return picked;
 }
 // 2.12.1 滚动引导条：滚动时右边出现一条细滑块，停下后淡出；内容放得下时不出现。2.12.3 更细、用主题色，停下 0.6 秒淡出
@@ -2042,7 +2049,7 @@ function initDelMorph(root) {
     if (!sum || ev.target.closest?.("button, a, input, select, label")) return;
     const det = sum.parentElement;
     if (!det || det.tagName !== "DETAILS") return;
-    if (det.closest?.(".mdl-page")) return;
+    if (det.closest?.(".mdl-page, .pa-pdiff")) return;
     if (reduceMotion() || typeof det.animate !== "function") return;
     ev.preventDefault();
     const isClosing = det.open && !det._paClosing;
@@ -2384,7 +2391,7 @@ function initDelMorph(root) {
       return;
     }
     const t = e.target instanceof Element ? e.target : e.target?.parentElement;
-    if (t && !t.closest("input, textarea, [contenteditable=\"true\"], .pa-rpreview-body, .pa-code")) {
+    if (t && !t.closest("input, textarea, [contenteditable=\"true\"], .pa-rpreview-body, .pa-code, .pa-pdiff-text")) {
       e.preventDefault();
     }
   }, true);
