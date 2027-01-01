@@ -16,6 +16,9 @@ async function load(name, path) {
   }
   return mods[name];
 }
+function oaiSettings() {
+  return ctx().chatCompletionSettings || mods.openai?.oai_settings || null;
+}
 async function initHost() {
   await Promise.all([
     load("openai", "scripts/openai.js"),
@@ -24,7 +27,7 @@ async function initHost() {
     load("personas", "scripts/personas.js"),
     load("user", "scripts/user.js")
   ]);
-  if (!mods.openai) throw new Error("无法读取酒馆的聊天补全模块，酒馆版本可能过旧");
+  if (!oaiSettings()) throw new Error("无法读取酒馆的聊天补全模块，酒馆版本可能过旧");
 }
 // 酒馆账号。同一浏览器切换账号时，本地草稿和备份按账号分开
 function userHandle() {
@@ -51,7 +54,7 @@ function listPresets() {
   return names.filter((n) => n && n !== "gui").sort((a, b) => a.localeCompare(b, "zh"));
 }
 function currentPresetName() {
-  return mods.openai?.oai_settings?.preset_settings_openai || pm().getSelectedPresetName();
+  return oaiSettings()?.preset_settings_openai || pm().getSelectedPresetName();
 }
 function presetRegexActivationInfo(name) {
   const settings = ctx().extensionSettings;
@@ -73,7 +76,7 @@ function presetView(name) {
   const { presets } = pm().getPresetList();
   const idx = presetIndex(name);
   if (idx === void 0 || idx < 0 || !presets[idx]) throw new Error(`未找到预设「${name}」`);
-  const live = name === currentPresetName() ? mods.openai?.oai_settings : null;
+  const live = name === currentPresetName() ? oaiSettings() : null;
   if (!live) return presets[idx];
   const view = { ...presets[idx] };
   for (const k of LIVE_PRESET_KEYS) if (live[k] !== void 0) view[k] = live[k];
@@ -140,7 +143,7 @@ async function writePreset(name, data, reason = "保存", { backup = true } = {}
     try { return JSON.stringify(rest); } catch { return ""; }
   };
   const restChanged = idx !== void 0 && idx >= 0 && presets[idx] && restOf(presets[idx]) !== restOf(data);
-  const oldRegex = name === currentPresetName() ? mods.openai?.oai_settings?.extensions?.regex_scripts : presets[idx]?.extensions?.regex_scripts;
+  const oldRegex = name === currentPresetName() ? oaiSettings()?.extensions?.regex_scripts : presets[idx]?.extensions?.regex_scripts;
   const regexChanged = JSON.stringify(oldRegex) !== JSON.stringify(data.extensions?.regex_scripts);
   await pm().savePreset(name, data, { skipUpdate: true });
   if (idx !== void 0 && idx >= 0) {
@@ -153,7 +156,7 @@ async function writePreset(name, data, reason = "保存", { backup = true } = {}
     toast(`「${name}」的温度等参数已写入预设文件。正在使用的参数要在酒馆里重新选一次这个预设才会更新`, "warning");
   }
   if (name === currentPresetName()) {
-    const s = mods.openai.oai_settings;
+    const s = oaiSettings();
     s.prompts = structuredClone(data.prompts);
     s.prompt_order = structuredClone(data.prompt_order);
     if (s.extensions && typeof s.extensions === "object" && !Array.isArray(s.extensions)) replaceInPlace(s.extensions, structuredClone(data.extensions || {}));
@@ -186,11 +189,24 @@ async function selectPreset(name) {
   if (value === void 0) throw new Error(`未找到预设「${name}」`);
   await pm().selectPreset(value);
 }
+function worldInfoApi() {
+  const c = ctx();
+  return {
+    loadWorldInfo: c.loadWorldInfo?.bind(c) || mods.wi?.loadWorldInfo,
+    saveWorldInfo: c.saveWorldInfo?.bind(c) || mods.wi?.saveWorldInfo,
+    reloadEditor: c.reloadWorldInfoEditor?.bind(c) || mods.wi?.reloadEditor
+  };
+}
+async function saveWorldChanges(wi, name, data) {
+  await wi.saveWorldInfo(name, data, true);
+  invalidateSchemeWorldEntries(name);
+  try { await wi.reloadEditor?.(name); } catch {}
+}
 function listWorldbooks() {
-  return [...mods.wi?.world_names || []].sort((a, b) => a.localeCompare(b, "zh"));
+  return [...(ctx().getWorldInfoNames?.() ?? mods.wi?.world_names ?? [])].sort((a, b) => a.localeCompare(b, "zh"));
 }
 async function readWorldbook(name) {
-  const data = await mods.wi.loadWorldInfo(name);
+  const data = await worldInfoApi().loadWorldInfo(name);
   return worldItems(`wi:${name}`, Object.values(data?.entries || {}));
 }
 // 2.6.1 世界书条目 → 缝合来源。角色卡内嵌的世界书（keys、enabled、insertion_order）先换成酒馆世界书的写法
@@ -250,7 +266,7 @@ function newWorldEntry(name, data) {
 }
 // 把条目写进世界书，放在 afterUid 之后（null 表示最前面）。返回新条目的 uid。
 async function writeWorldEntries(name, fields, afterUid) {
-  const wi = mods.wi;
+  const wi = worldInfoApi();
   if (!wi?.loadWorldInfo || !wi?.saveWorldInfo) throw new Error("无法写入世界书，酒馆版本可能过旧");
   const data = await wi.loadWorldInfo(name);
   if (!data?.entries) throw new Error(`无法读取世界书「${name}」`);
@@ -264,28 +280,18 @@ async function writeWorldEntries(name, fields, afterUid) {
   });
   list.splice(Math.max(0, at), 0, ...made);
   list.forEach((e, i) => { e.displayIndex = i; });
-  await wi.saveWorldInfo(name, data, true);
-  invalidateSchemeWorldEntries(name);
-  try {
-    wi.reloadEditor?.(name);
-  } catch {
-  }
+  await saveWorldChanges(wi, name, data);
   return made.map((e) => e.uid);
 }
 // 改世界书里已有的一条（按 uid 找），只写传进来的字段
 async function updateWorldEntry(name, uid, fields) {
-  const wi = mods.wi;
+  const wi = worldInfoApi();
   if (!wi?.loadWorldInfo || !wi?.saveWorldInfo) throw new Error("无法写入世界书，酒馆版本可能过旧");
   const data = await wi.loadWorldInfo(name);
   const e = Object.values(data?.entries || {}).find((x) => String(x.uid) === String(uid));
   if (!e) throw new Error("条目已不存在");
   Object.assign(e, fields);
-  await wi.saveWorldInfo(name, data, true);
-  invalidateSchemeWorldEntries(name);
-  try {
-    wi.reloadEditor?.(name);
-  } catch {
-  }
+  await saveWorldChanges(wi, name, data);
 }
 // 2.12.0 删掉世界书里的一条（按 uid 找）
 async function deleteWorldEntry(name, uid) {
@@ -293,7 +299,7 @@ async function deleteWorldEntry(name, uid) {
 }
 // 批量删除世界书条目（单次读入、写回）
 async function deleteWorldEntries(name, uids) {
-  const wi = mods.wi;
+  const wi = worldInfoApi();
   if (!wi?.loadWorldInfo || !wi?.saveWorldInfo) throw new Error("无法写入世界书，酒馆版本可能过旧");
   const data = await wi.loadWorldInfo(name);
   const want = new Set((uids || []).map((u) => String(u)));
@@ -305,12 +311,7 @@ async function deleteWorldEntries(name, uids) {
     }
   }
   if (!removed) throw new Error("条目已不存在");
-  await wi.saveWorldInfo(name, data, true);
-  invalidateSchemeWorldEntries(name);
-  try {
-    wi.reloadEditor?.(name);
-  } catch {
-  }
+  await saveWorldChanges(wi, name, data);
   return removed;
 }
 function listPersonas() {
@@ -343,7 +344,7 @@ var SOURCES = {
   deepseek: { label: "DeepSeek", secret: "api_key_deepseek", model: "#model_deepseek_select" }
 };
 function liveConnection() {
-  const s = mods.openai?.oai_settings || {};
+  const s = oaiSettings() || {};
   const source = s.chat_completion_source;
   const modelKey = { custom: "custom_model", openai: "openai_model", claude: "claude_model", makersuite: "google_model", openrouter: "openrouter_model", deepseek: "deepseek_model" }[source];
   const secretKey = SOURCES[source]?.secret;
@@ -499,16 +500,58 @@ async function rotateSecretQuiet(secretKey, id) {
     return false;
   }
 }
-// 删掉一把密钥（添加站点时取消了，刚存进去的密钥不留在密钥库里）
+// 酒馆的 deleteSecret 会触发主连接重连。只有删除接口不可用时才走旧接口。
+async function deleteSecretQuiet(secretKey, id) {
+  if (!secretKey || !id) return;
+  let deleted = false;
+  try {
+    const r = await fetchWithTimeout(stUrl("api/secrets/delete"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...ctx().getRequestHeaders?.() },
+      body: JSON.stringify({ key: secretKey, id })
+    }, 8000);
+    deleted = r.ok;
+  } catch {}
+  try {
+    if (deleted) await readSecretState();
+    else await mods.secrets?.deleteSecret?.(secretKey, id);
+  } catch (e) {
+    console.warn("[焦香鸡翅] 删除密钥或刷新密钥状态失败", e);
+  }
+}
 async function dropKey(source, id) {
   setKeyCopy(id, null);
-  const secretKey = SOURCES[source]?.secret;
-  if (!secretKey || !id || typeof mods.secrets?.deleteSecret !== "function") return;
+  await deleteSecretQuiet(SOURCES[source]?.secret, id);
+}
+function supportsDirectSecretId() {
+  const c = ctx();
+  return !!(c?.providerRequests?.apiVersion >= 1 || c?.customProviders?.apiVersion >= 1);
+}
+function providerRequestsApi() {
+  const api = ctx().providerRequests;
+  return typeof api?.send === "function" ? api : null;
+}
+function hostSecretKeyFor(url) {
   try {
-    await mods.secrets.deleteSecret(secretKey, id);
-  } catch (e) {
-    console.warn("[焦香鸡翅] 删除密钥失败", e);
-  }
+    const host = new URL(url).host.toLowerCase();
+    return host ? providerRequestsApi()?.getKeyName?.(url) || `api_key_host_${host}` : null;
+  } catch { return null; }
+}
+function isHostSecretOwnedByUs(entry) {
+  return typeof entry?.label === "string" && entry.label.startsWith("焦香鸡翅·");
+}
+function isHostSecretSafeToOwn(state, hostKey) {
+  const list = state?.[hostKey];
+  return !list || Array.isArray(list) && list.every((entry) => !entry.active || isHostSecretOwnedByUs(entry));
+}
+async function storeHostKey(url, value, label) {
+  const hostKey = hostSecretKeyFor(url);
+  if (!hostKey || !value || !mods.secrets?.writeSecret) return null;
+  try {
+    if (!isHostSecretSafeToOwn(await readSecretState(), hostKey)) return { conflict: true, hostKey };
+    const id = await mods.secrets.writeSecret(hostKey, value, label, { activate: true });
+    return typeof id === "string" && id ? { id, hostKey } : null;
+  } catch { return null; }
 }
 // 2.5.0 取出已保存密钥的全文：先用本浏览器留的那份；没有再问酒馆，酒馆要在 config.yaml 打开 allowKeysExposure 才给。
 // 返回 { value } 拿到了；{ blocked: true } 酒馆不让看；{} 其他原因没拿到
@@ -582,12 +625,12 @@ async function applyConnection(site, opts = {}) {
 // 2.11.7 流式输出：酒馆把它存在预设里（stream_openai），同一个预设换了 API 也跟着预设走。
 // 这里按「预设 + 站点」记下开关，切换预设或连接后套用记下的值；没记过的组合照旧跟随预设
 function liveStream() {
-  return !!mods.openai?.oai_settings?.stream_openai;
+  return !!oaiSettings()?.stream_openai;
 }
 function setLiveStream(on) {
   const el = typeof $ === "function" ? $("#stream_toggle") : null;
   if (el?.length) el.prop("checked", !!on).trigger("change");
-  else if (mods.openai?.oai_settings) mods.openai.oai_settings.stream_openai = !!on;
+  else if (oaiSettings()) oaiSettings().stream_openai = !!on;
 }
 // 当前组合：{ key, preset, site }。连接对应不到站点时按类型 + 网址记
 function streamCombo(live = liveConnection()) {
@@ -621,6 +664,11 @@ async function applyConnectionNow(site, { connect = true } = {}) {
   if ($("#chat_completion_source").val() !== site.source) {
     $("#chat_completion_source").val(site.source).trigger("change");
     await sleep(150);
+  }
+  // 酒馆只允许在 Custom 下退出托管模式，退出时会清空模型和密钥。
+  if (site.source === "custom") {
+    const providers = ctx().customProviders;
+    if (providers?.active?.()) await providers.select(null);
   }
   if (site.source === "custom" && src.url) {
     $(src.url).val(site.url || "").trigger("input");
@@ -719,13 +767,13 @@ function liveModelOptions(live = liveConnection()) {
 function setLiveModel(model) {
   // 2.11.5 本扩展换模型时由调用方同时改站点记录，这里先不跟随，等酒馆把新模型写进设置
   holdModelSync(1500);
-  const source = mods.openai?.oai_settings?.chat_completion_source;
+  const source = oaiSettings()?.chat_completion_source;
   const src = SOURCES[source];
   if (!src || !model) return;
   if (source === "custom") {
     $("#custom_model_id").val(model).trigger("input");
-    if (mods.openai?.oai_settings && mods.openai.oai_settings.custom_model !== model) {
-      mods.openai.oai_settings.custom_model = model;
+    if (oaiSettings() && oaiSettings().custom_model !== model) {
+      oaiSettings().custom_model = model;
       ctx().saveSettingsDebounced?.();
     }
     const refreshed = refreshedLiveModelOptions(liveConnection());
@@ -747,33 +795,58 @@ const isNativeSiteFetch = (fn) => typeof fn === "function" && /^function fetch\(
 // 在 watchMirrorWrites 安装自身的监听前保留原生请求。
 const siteFetchWrapped = typeof window === "undefined" || !isNativeSiteFetch(window.fetch);
 let nativeSiteFetch = siteFetchWrapped ? null : window.fetch.bind(window);
-function cleanFetch(url, options) {
-  if (!nativeSiteFetch) {
-    const frame = document.createElement("iframe");
+let cleanFetchFrame = null, cleanFetchRealm = null;
+function disposeCleanFetch() {
+  cleanFetchFrame?.remove();
+  cleanFetchFrame = cleanFetchRealm = nativeSiteFetch = null;
+}
+function ensureCleanFetchRealm() {
+  if (!siteFetchWrapped) return null;
+  if (cleanFetchFrame?.isConnected) return cleanFetchRealm;
+  disposeCleanFetch();
+  try {
+    const frame = cleanFetchFrame = document.createElement("iframe");
+    frame.id = "pa-clean-fetch-frame";
     frame.hidden = true;
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.style.display = "none";
+    document.documentElement.append(frame);
+    const realm = frame.contentWindow;
+    if (!isNativeSiteFetch(realm?.fetch)) throw new Error("无法获取原生请求接口");
+    nativeSiteFetch = realm.fetch.bind(realm);
+    return cleanFetchRealm = realm;
+  } catch {
+    disposeCleanFetch();
+    return null;
+  }
+}
+// WebKit 要求 fetch 和 AbortSignal 来自同一个仍存活的窗口。只重试环境错误，避免重发普通网络请求。
+async function cleanFetch(url, options, run = (fn, realm, abs, opts) => fn(abs, opts)) {
+  const abs = new URL(url, document.baseURI).href;
+  if (!siteFetchWrapped) return run(nativeSiteFetch, window, abs, options);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const realm = ensureCleanFetchRealm();
+    if (!realm) continue;
     try {
-      document.documentElement.append(frame);
-      const fetchFn = frame.contentWindow?.fetch;
-      if (!isNativeSiteFetch(fetchFn)) throw new Error("无法获取原生请求接口，请检查其他扩展");
-      nativeSiteFetch = fetchFn.bind(window);
-    } finally {
-      frame.remove();
+      return await run(nativeSiteFetch, realm, abs, options);
+    } catch (e) {
+      if (e.name === "AbortError" || !/SecurityError|InvalidStateError|WrongDocumentError/.test(e.name)
+          && !/AbortSignal|realm|sandbox|detached|incompatible|illegal invocation|expected type|not a valid instance/i.test(e.message)) throw e;
+      if (realm === cleanFetchRealm) disposeCleanFetch();
     }
   }
-  return nativeSiteFetch(url, options);
+  console.warn("[焦香鸡翅] 无法使用隔离请求，本次改用当前窗口");
+  return run(window.fetch.bind(window), window, abs, options);
 }
-
-async function fetchWithTimeout(url, opts = {}, ms = 15000, parentSignal = null, read = null) {
-  const ac = new AbortController();
+async function withRequestTimeout(ms, parentSignal, request, Controller = AbortController) {
+  const ac = new Controller();
   const onParentAbort = () => ac.abort();
-  if (parentSignal) {
-    if (parentSignal.aborted) ac.abort();
-    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
-  }
+  if (parentSignal?.aborted) throw new Error("已取消");
+  parentSignal?.addEventListener("abort", onParentAbort, { once: true });
   const timer = setTimeout(() => ac.abort(), ms);
   try {
-    const response = await cleanFetch(url, { ...opts, signal: ac.signal });
-    return read ? await read(response) : response;
+    return await request(ac.signal);
   } catch (e) {
     if (ac.signal.aborted) {
       throw new Error(parentSignal?.aborted ? "已取消" : `请求超时（${Math.round(ms / 1000)}秒）`);
@@ -784,13 +857,23 @@ async function fetchWithTimeout(url, opts = {}, ms = 15000, parentSignal = null,
     if (parentSignal) parentSignal.removeEventListener("abort", onParentAbort);
   }
 }
+function fetchWithTimeout(url, opts = {}, ms = 15000, parentSignal = null, read = null) {
+  return cleanFetch(url, opts, (fetchFn, realm, abs, options) =>
+    withRequestTimeout(ms, parentSignal, async (signal) => {
+      const response = await fetchFn(abs, { ...options, signal });
+      return read ? await read(response) : response;
+    }, realm.AbortController || AbortController));
+}
 // 超时和取消要覆盖响应正文，避免只收到响应头时一直等下去。
 async function readSiteJson(r) {
   let data = null;
-  if (r.ok) {
-    try { data = await r.json(); } catch (e) { if (e.name !== "SyntaxError") throw e; }
+  if (!r.ok) {
+    let detail = "";
+    try { detail = (await r.text()).slice(0, 160); } catch (e) { if (e.name === "AbortError") throw e; }
+    return { ok: false, status: r.status, data, detail };
   }
-  return { ok: r.ok, status: r.status, data };
+  try { data = await r.json(); } catch (e) { if (e.name !== "SyntaxError") throw e; }
+  return { ok: true, status: r.status, data };
 }
 var modelFetchBusy = 0;
 function isModelFetchBusy() {
@@ -805,7 +888,7 @@ async function fetchModelList(site) {
   // 缺少酒馆请求头接口且 fetch 已被改写时，沿用旧版隔离请求，仅靠安静切键选择密钥。
   const isolated = !ctx().getRequestHeaders && siteFetchWrapped;
   if (!isolated && sameModelEndpoint(site, liveConnection())) {
-    const s = mods.openai?.oai_settings || {};
+    const s = oaiSettings() || {};
     if (s.reverse_proxy) {
       body.reverse_proxy = s.reverse_proxy;
       body.proxy_password = s.proxy_password;
@@ -852,22 +935,24 @@ function withSiteKey(site, fn) {
 }
 async function withSiteKeysNow(site, keys, fn) {
   const secret = SOURCES[site.source]?.secret;
-  const rotate = secret && mods.secrets?.rotateSecret && keys.some((k) => k.secretId);
-  const list = rotate ? (await readSecretState())[secret] : null;
+  const directSecret = supportsDirectSecretId() && typeof ctx().getRequestHeaders === "function";
+  const checkKeys = secret && (directSecret || mods.secrets?.rotateSecret) && keys.some((k) => k.secretId);
+  const list = checkKeys ? (await readSecretState())[secret] : null;
   const active = (items) => Array.isArray(items) ? items.find((x) => x.active)?.id : null;
   const original = active(list);
   let current = original;
   const useKey = async (k) => {
     const id = k.secretId || original;
-    if (!rotate || !id || current === id) return;
+    if (!checkKeys || !id || current === id) return;
     if (!Array.isArray(list) || !list.some((x) => x.id === id)) throw new Error(`「${site.name || "站点"}」的密钥在酒馆密钥库中已不存在，请重新填写`);
+    if (directSecret) return;
     await activateSecret(secret, id, { skipPreRead: true });
     current = id;
   };
   try {
     return await fn(useKey);
   } finally {
-    if (original && current !== original) {
+    if (!directSecret && original && current !== original) {
       try {
         // 请求期间用户可能手动换了密钥，不能覆盖他的选择。
         const fresh = (await readSecretState())[secret];
@@ -888,11 +973,11 @@ async function waitOnline(ms) {
   return false;
 }
 function bindPresetToConnection() {
-  return !!mods.openai?.oai_settings?.bind_preset_to_connection;
+  return !!oaiSettings()?.bind_preset_to_connection;
 }
 function setBindPresetToConnection(on) {
   $("#bind_preset_to_connection").prop("checked", !!on).trigger("input");
-  if (mods.openai?.oai_settings) mods.openai.oai_settings.bind_preset_to_connection = !!on;
+  if (oaiSettings()) oaiSettings().bind_preset_to_connection = !!on;
   ctx().saveSettingsDebounced();
 }
 function sleep(ms) {

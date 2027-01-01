@@ -1330,17 +1330,27 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     }
     const keep = new Set(final.map((k) => k.secretId).filter(Boolean));
     for (const k of madeKeys) if (!keep.has(k.id)) await dropKey(k.source, k.id);
+    const oldHostKey = s.acct?.hostKey || hostSecretKeyFor(s.url);
     Object.assign(s, { name: r.name, source: r.source, url: r.source === "custom" ? r.url : "", note: r.note });
     // 2.11.15 账户余额查询：令牌存进酒馆密钥库（标签用保存后的站点名）；只改了用户 ID 时只改编号
     let acctNew = false;
     try {
-      if (r.acctOff && s.acct) await balSetAcct(s, "", "");
+      if (r.acctOff && s.acct) await balSetAcct(s, "", "", { oldHostKey });
       else if (r.source === "custom" && r.token) {
-        if (await balSetAcct(s, r.uid, r.token)) acctNew = true;
+        if (await balSetAcct(s, r.uid, r.token, { oldHostKey })) acctNew = true;
         else toast("浏览器不允许保存令牌（可能是无痕模式），账户余额查询未开启", "error");
-      } else if (s.acct && r.uid !== (s.acct.uid || "")) {
-        s.acct.uid = r.uid;
-        acctNew = true;
+      } else if (s.acct) {
+        if (r.source !== "custom" || hostSecretKeyFor(r.url) !== oldHostKey) {
+          // 保留旧令牌编号供停用或换回原站使用，避免下次查询把旧令牌镜像到新域名。
+          s.acct.tokenHostKey ||= oldHostKey;
+          await deleteSecretQuiet(oldHostKey, s.acct.hostSecretId);
+          delete s.acct.hostSecretId;
+          delete s.acct.hostKey;
+        }
+        if (r.uid !== (s.acct.uid || "")) {
+          s.acct.uid = r.uid;
+          acctNew = true;
+        }
       }
     } catch (e) {
       toast("令牌保存失败，账户余额查询未开启：" + e.message, "error");

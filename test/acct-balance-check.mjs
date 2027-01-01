@@ -31,6 +31,15 @@ try {
     if (b.custom_url === 'https://example.com/api/user/self#') return r.fulfill({ json: { success: true, data: self } });
     r.fulfill({ json: { error: true } });
   });
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    const original = window.fetch.bind(window);
+    window.intercepted = 0;
+    window.fetch = (url, opts) => {
+      if (/example\.com|chat-completions|secrets\//.test(String(url))) window.intercepted++;
+      return original(url, opts);
+    };
+  });
   await page.goto('http://127.0.0.1:8765/test/site/index.html');
   await page.waitForFunction(() => window.__presetAtelier?.open);
   await page.evaluate(async () => {
@@ -65,6 +74,7 @@ try {
   await page.fill('.pa-sheet [data-f=token]', 'Bearer tok-123');
   await page.locator('.pa-sheet:has-text("查询账户余额") .pa-btn-primary').click();
   await page.waitForFunction(() => /\$82\.38/.test(document.querySelector('.pa-live .pa-bal')?.textContent || ''));
+  await page.evaluate(() => { window.firstFrame = document.querySelector('#pa-clean-fetch-frame'); });
   assert.equal(seen.at(-1).authorization, 'Bearer tok-123');
   assert.equal(seen.at(-1)['new-api-user'], '7');
   assert.match(await bal.innerText(), /账户/);
@@ -120,6 +130,115 @@ try {
   assert.ok(!(await vault()).some((x) => x.id === st.acct.secretId), '停用后从密钥库删除');
   assert.equal(await page.evaluate(() => Object.keys(localStorage).some((k) => localStorage.getItem(k) === 'tok-123')), false, '本浏览器的留底也删除');
   ok('停用后删除令牌，回到按密钥查询');
+  const frame = page.locator('#pa-clean-fetch-frame');
+  assert.equal(await frame.count(), 1);
+  assert.ok(await page.evaluate(() => window.firstFrame === document.querySelector('#pa-clean-fetch-frame') && !window.intercepted));
+  await frame.evaluate((f) => f.remove());
+
+  const hostKey = 'api_key_host_example.com';
+  const deletes = [];
+  await page.route('**/api/secrets/delete', async (r) => {
+    const body = r.request().postDataJSON();
+    deletes.push(body);
+    await page.evaluate(async ({ key, id }) => {
+      const { secret_state } = await import('/test/site/scripts/secrets.js');
+      secret_state[key] = secret_state[key].filter((x) => x.id !== id);
+    }, body);
+    await r.fulfill({ json: {} });
+  });
+  await page.evaluate(async () => {
+    window.state = (await import('/test/site/scripts/secrets.js')).secret_state;
+    window.changes = 0;
+    if (!document.querySelector('#main_api')) document.body.insertAdjacentHTML('beforeend', '<select id="main_api" hidden></select>');
+    window.jQuery('#main_api').on('change', () => window.changes++);
+    window.sent = [];
+    window.SillyTavern.getContext().providerRequests = {
+      async send({ url, method, headers, signal }) {
+        window.sent.push({ url, method, headers, cancellable: signal instanceof AbortSignal });
+        if (window.mode === 401) return Response.json({ message: '认证失败' }, { status: 401 });
+        if (window.mode === 403) return new Response('<html>拒绝访问</html>', { status: 403 });
+        if (window.mode === 'redirect') throw new Error("redirect: 'error'");
+        return Response.json({ data: url.endsWith('/self') ? { quota: 42000000 } : { quota_per_unit: 500000 } });
+      }
+    };
+  });
+  const saveToken = async (value) => {
+    await page.locator('.pa-sheet').waitFor({ state: 'detached' });
+    await bal.locator('[data-a=balacct]').click();
+    await page.fill('.pa-sheet [data-f=uid]', '7');
+    await page.fill('.pa-sheet [data-f=token]', value);
+    await page.locator('.pa-sheet:has-text("查询账户余额") .pa-btn-primary').click();
+  };
+  const waitBalance = (msg) => page.waitForFunction((text) => document.querySelector('.pa-live .pa-bal')?.textContent.includes(text)
+    && !document.querySelector('[data-a=balq]').disabled, msg);
+  const query = async (mode, msg) => {
+    await page.evaluate((m) => { window.mode = m; }, mode);
+    await bal.locator('[data-a=balq]').click();
+    await waitBalance(msg);
+  };
+  via.length = seen.length = 0;
+  await saveToken('tok-provider');
+  await waitBalance('$84.00');
+  const acct = (await S()).sites[0].acct;
+  assert.equal(acct.hostKey, hostKey);
+  assert.ok(acct.hostSecretId && acct.secretId);
+  assert.equal(await page.evaluate((k) => window.state[k].find((x) => x.active)?.id, hostKey), acct.hostSecretId);
+  assert.deepEqual(await page.evaluate(() => window.sent), [
+    { url: 'https://example.com/api/user/self', method: 'GET', headers: { Accept: 'application/json', 'New-Api-User': '7' }, cancellable: true },
+    { url: 'https://example.com/api/status', method: 'GET', headers: { Accept: 'application/json' }, cancellable: true }
+  ]);
+  assert.equal(via.length + seen.length, 0);
+  assert.equal(await frame.count(), 1);
+  ok('官方转发只附加用户编号，不传认证头，不走直连和旧转发');
+
+  await query(401, '认证失败');
+  assert.match(await bal.innerText(), /401/);
+  await query(403, '拒绝访问');
+  assert.match(await bal.innerText(), /403/);
+  assert.equal(via.length + seen.length, 0);
+  ok('官方转发返回 JSON 401 和 HTML 403 时保留站点错误，不再降级');
+
+  blockDirect = true;
+  self = { quota: 42500000 };
+  await query('redirect', '$85.00');
+  assert.equal(via.at(-1).secret_id, acct.secretId);
+  await page.route('**/proxy/**', (r) => r.fulfill({ status: 404 }));
+  await page.route('**/api/backends/chat-completions/status', (r) => r.fulfill({ status: 502, body: '上游不可用' }), { times: 1 });
+  await query('redirect', '上游不可用');
+  assert.match(await bal.innerText(), /502/);
+  await page.route('**/api/backends/chat-completions/status', () => {}, { times: 1 });
+  await query('redirect', '超时');
+  ok('官方转发未到达站点时降级，旧转发的 502 和超时可见');
+
+  await bal.locator('[data-a=balacct]').click();
+  await page.locator('.pa-sheet:has-text("查询账户余额") .pa-btn >> text=停用').click();
+  await waitBalance('不限额度');
+  assert.deepEqual(deletes, [{ key: hostKey, id: acct.hostSecretId }, { key: 'api_key_custom', id: acct.secretId }]);
+  assert.equal(await page.evaluate(() => window.changes), 0);
+  ok('停用时静默删除两个槽位，不触发主连接切换');
+
+  blockDirect = false;
+  const foreign = { id: 'foreign', label: '用户自存', active: true };
+  await page.evaluate(({ hostKey, foreign }) => { window.state[hostKey] = [foreign]; window.sent = []; }, { hostKey, foreign });
+  self = { quota: 43000000 };
+  await saveToken('tok-direct');
+  await waitBalance('$86.00');
+  assert.deepEqual(await page.evaluate((k) => window.state[k], hostKey), [foreign]);
+  assert.equal((await S()).sites[0].acct.hostSecretId, undefined);
+  assert.equal(await page.evaluate(() => window.sent.length), 0);
+  assert.equal(seen.at(-1).authorization, 'Bearer tok-direct');
+  ok('用户已有活跃密钥时不覆盖、不借用，改用账户令牌直连');
+
+  await page.evaluate((k) => { window.state[k] = []; }, hostKey);
+  await query('success', '$84.00');
+  assert.equal((await S()).sites[0].acct.hostKey, hostKey);
+  assert.equal(await page.evaluate(() => window.sent.length), 2);
+  ok('主机槽位空闲后，已有账户令牌自动镜像并走官方转发');
+
+  assert.equal(await page.evaluate(() => window.intercepted), 0);
+  await page.evaluate(() => window.__presetAtelier.destroy());
+  assert.equal(await frame.count(), 0);
+  ok('包装 fetch 后多次请求复用 iframe，移除后重建，销毁后清理');
   assert.deepEqual(errors, []);
   console.log('账户余额检查通过');
 } finally {

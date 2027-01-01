@@ -98,6 +98,9 @@ function auxPointAt(payload, t) {
   delete payload.custom_include_headers;
   delete payload.custom_include_body;
   delete payload.custom_exclude_body;
+  delete payload.custom_auth;
+  delete payload.additional_parameters;
+  delete payload.secret_id;
   if (t.view.source === "custom") payload.custom_url = t.view.url || "";
   else delete payload.custom_url;
   // 旧版酒馆没有密钥库：密钥只存在本浏览器，自定义站点放进请求头
@@ -106,13 +109,21 @@ function auxPointAt(payload, t) {
     if (k) payload.custom_include_headers = `Authorization: Bearer ${k}`;
   }
 }
+async function auxCheckedKeys(view) {
+  const list = (await readSecretState())[SOURCES[view.source].secret];
+  if (Array.isArray(list) && !list.some((x) => x.id === view.secretId)) {
+    const error = new Error(`「${view.name}」的密钥在酒馆密钥库中已不存在，请重新填写`);
+    error.name = "MissingSiteKeyError";
+    throw error;
+  }
+  return list;
+}
 // 渠道的密钥换成使用中；返回 true 表示换过，用完要换回
 async function auxUseSiteKey(view) {
   const src = SOURCES[view.source];
   if (!view.secretId || !src || typeof mods.secrets?.rotateSecret !== "function") return false;
-  const list = (await readSecretState())[src.secret];
+  const list = await auxCheckedKeys(view);
   if (!Array.isArray(list)) return false;
-  if (!list.some((x) => x.id === view.secretId)) throw new Error(`「${view.name}」的密钥在酒馆密钥库中已不存在，请重新填写`);
   const cur = list.find((x) => x.active)?.id || null;
   if (cur === view.secretId) return false;
   await activateSecret(src.secret, view.secretId, { skipPreRead: true });
@@ -150,10 +161,18 @@ async function auxSend(t, messages, { signal = null, maxTokens = 1200, timeout =
     const params = { model: t.model, messages, stream: false, max_tokens: maxTokens, n: 1, ...temperature == null ? {} : { temperature } };
     const payload = await prepareSemanticPayload(() => svc.presetToGeneratePayload({}, {}, params), controller.signal);
     controller.signal.throwIfAborted();
-    if (!t.follow) auxPointAt(payload, t);
-    const swapped = !t.follow && await auxUseSiteKey(t.view);
-    // 换了密钥就用流式：收到回复开头时酒馆后台已读过密钥，立刻换回，换着的时间只有等第一个字的那一会儿
-    payload.stream = swapped;
+    payload.stream = false;
+    if (!t.follow) {
+      auxPointAt(payload, t);
+      if (t.view.secretId && supportsDirectSecretId()) {
+        await auxCheckedKeys(t.view);
+        payload.secret_id = t.view.secretId;
+      } else {
+        // 旧酒馆临时切换密钥时才用流式，收到首包后立即换回。
+        payload.stream = await auxUseSiteKey(t.view);
+      }
+      controller.signal.throwIfAborted();
+    }
     let res = await svc.sendRequest(payload, true, controller.signal);
     let text = "";
     if (typeof res === "function") {
@@ -165,6 +184,7 @@ async function auxSend(t, messages, { signal = null, maxTokens = 1200, timeout =
     return { text, label };
   } catch (e) {
     if (controller.signal.aborted) throw new Error(timedOut ? `${Math.round(timeout / 1e3)} 秒没有回复，已取消` : "已取消");
+    if (e?.name === "MissingSiteKeyError") throw e;
     const raw = auxErrorText(e);
     const why = explainApiError(errStatus(e?.status, raw), raw);
     const err = new Error(`${why}（${label}）`);

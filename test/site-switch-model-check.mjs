@@ -50,5 +50,39 @@ assert.ok(items.length >= 2 && !items.some((t) => t.includes("[A]old-model")), i
 assert.match(await page.locator(".pa-sheet .pa-mcur-miss").textContent(), /不在此站点的列表中/);
 ok("选择模型不混入不在列表里的当前模型");
 
+// 从其他来源切回托管的 Custom。模拟异步退出时清空旧值，记录每一步。
+await page.keyboard.press("Escape");
+await page.locator(".pa-sheet").waitFor({ state: "detached", timeout: 5000 });
+await page.evaluate(async () => {
+  const ctx = window.SillyTavern.getContext();
+  const { secret_state } = await import("/test/site/scripts/secrets.js");
+  const keys = secret_state.api_key_custom;
+  keys.push({ id: "main", active: true }, { id: "target", active: false });
+  ctx.extensionSettings.presetAtelier.sites[0].secretId = "target";
+  const events = window.switchEvents = [];
+  $("#main_api").append('<option value="other">other</option>').val("other").on("change", function () { events.push(this.value); });
+  $("#chat_completion_source").append('<option value="deepseek">deepseek</option>').val("deepseek").on("change", function () { events.push(this.value); });
+  window.__mock.live.chat_completion_source = "deepseek";
+  ctx.customProviders = {
+    apiVersion: 1,
+    active: () => ({ id: "managed" }),
+    async select(id) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      events.push(["select", id, $("#main_api").val(), window.__mock.live.chat_completion_source]);
+      $("#custom_model_id").val("");
+      keys.forEach((k) => { k.active = false; });
+    }
+  };
+  $("#custom_api_url_text").on("input", function () { events.push(this.value); });
+  $("#custom_model_id").on("input", function () { events.push([this.value, keys.find((k) => k.active)?.id]); });
+  $("#api_button_openai").on("click", () => events.push("connect"));
+});
+await page.route("**/api/secrets/rotate", (r) => r.fulfill({ status: 404 }));
+await page.locator(".pa-plan-sites .pa-site", { hasText: "A站" }).locator("[data-a=use]").click();
+await page.waitForFunction(() => window.switchEvents.includes("connect"), null, { timeout: 5000 });
+assert.deepStrictEqual(await page.evaluate(() => window.switchEvents.slice(0, 6)), [
+  "openai", "custom", ["select", null, "openai", "custom"], "https://a.example/v1", ["[A]old-model", "target"], "connect"
+]);
+ok("切换来源后先退出托管模式，再填网址、密钥和模型并连接");
 assert.deepEqual(errs, []);
 await browser.close();

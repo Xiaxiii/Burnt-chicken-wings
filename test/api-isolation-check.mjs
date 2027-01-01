@@ -67,6 +67,26 @@ try {
   assert.equal(await page.evaluate(() => window.intercepted), 0);
   assert.equal(bodies.length, 4);
   for (const body of bodies) assert.deepEqual(body, { chat_completion_source: "custom", custom_url: "https://example.com/v1" });
+  // 仅 customProviders 声明版本，同样支持直传。失效编号不应发往后台。
+  await page.evaluate(() => {
+    const ctx = window.SillyTavern.getContext();
+    ctx.customProviders = { apiVersion: 1 };
+    ctx.getRequestHeaders = () => ({});
+    window.site.keys.push({ id: "gone", secretId: "gone", models: [] });
+    for (const k of window.site.keys) k.modelsFetched = false;
+  });
+  const direct = [];
+  await page.route("**/api/backends/chat-completions/status", async (route) => {
+    const { secret_id } = route.request().postDataJSON();
+    direct.push([secret_id, await page.evaluate(() => window.currentKey())]);
+    await route.fulfill({ json: { data: ["direct-" + secret_id] } });
+  });
+  await refresh.click();
+  await page.waitForFunction(() => window.site.keys[0].modelsFetched);
+  assert.deepEqual(direct, [["b", "a"], ["c", "a"]]);
+  assert.deepEqual(await page.evaluate(() => window.site.keys.map(k => k.models)), [["direct-b"], ["direct-c"], []]);
+  assert.deepEqual(rotations, ["b", "c", "a"]);
+  assert.equal(await page.evaluate(() => window.intercepted), 0);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

@@ -80,6 +80,25 @@ try {
   await page.waitForFunction(() => /access token 无效|余额/.test(document.querySelector('.pa-plan-sites')?.textContent || ''));
   ok('再次编辑：令牌留空不改，只改用户 ID');
 
+  // 模拟已完成镜像的账户，换域名且令牌留空时，只清理原主机的槽位。
+  await page.evaluate(async () => {
+    const { secret_state } = await import('/test/site/scripts/secrets.js');
+    const site = window.SillyTavern.getContext().extensionSettings.presetAtelier.sites[1];
+    const hostKey = 'api_key_host_b.example.com';
+    secret_state[hostKey] = [{ id: 'old-host', active: true, label: '焦香鸡翅·梧桐' }];
+    Object.assign(site.acct, { hostSecretId: 'old-host', hostKey });
+  });
+  await row('梧桐').locator('[data-a=edit]').first().click();
+  await w.locator('[data-f=url]').fill('https://new.example.com/v1');
+  await w.locator('.pa-btn-primary').click();
+  await w.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => !window.SillyTavern.getContext().extensionSettings.presetAtelier.sites[1].acct.hostSecretId);
+  const moved = (await S()).sites[1].acct;
+  assert.equal(moved.hostKey, undefined);
+  assert.equal(moved.secretId, s2.acct.secretId);
+  assert.deepEqual(await page.evaluate(async () => (await import('/test/site/scripts/secrets.js')).secret_state['api_key_host_b.example.com']), []);
+  ok('更换域名时清理旧主机的镜像，保留原令牌编号');
+
   // 停用：删除令牌
   await row('梧桐').locator('[data-a=edit]').first().click();
   await w.waitFor();

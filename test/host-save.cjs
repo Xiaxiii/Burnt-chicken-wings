@@ -26,13 +26,41 @@ function setup() {
     } }
   };
   globals.SillyTavern = { getContext: () => context };
-  const host = new Function('globalThis', 'toast', 'backupPut', 'structuredClone', 'forgetSize', code + '\nreturn {writePreset,refreshBaibaiGroupCache,mods};')(globals, () => {}, async () => {}, structuredClone, () => {});
+  const host = new Function('globalThis', 'toast', 'backupPut', 'structuredClone', 'forgetSize', code + '\nconst invalidateSchemeWorldEntries = () => {}; return {writePreset,refreshBaibaiGroupCache,mods,currentPresetName,listWorldbooks,readWorldbook,writeWorldEntries,updateWorldEntry,deleteWorldEntries};')(globals, () => {}, async () => {}, structuredClone, () => {});
   host.mods.openai = { oai_settings: live };
   return { host, context, globals, state, events, toasts, live, stored };
 }
 (async () => {
   let passed = 0;
   const test = async (name, run) => { await run(); passed++; console.log('✓', name); };
+  await test('聊天补全和世界书优先使用公开接口，缺少单项接口时回退宿主模块', async () => {
+    const { host, context } = setup();
+    const data = { entries: {} }, calls = [];
+    context.chatCompletionSettings = { preset_settings_openai: '公开预设' };
+    context.getWorldInfoNames = () => ['公开世界书'];
+    context.loadWorldInfo = async name => { assert.equal(name, '公开世界书'); return data; };
+    context.saveWorldInfo = async (name, book, immediate) => {
+      assert.equal(book, data);
+      assert.equal(immediate, true);
+      calls.push('save');
+    };
+    context.reloadWorldInfoEditor = () => calls.push('refresh');
+    host.mods.wi = {
+      world_names: ['旧世界书'],
+      createWorldInfoEntry(name, book) {
+        return book.entries[8] = { uid: 8, key: [], content: '' };
+      },
+      reloadEditor: () => calls.push('fallback')
+    };
+    assert.equal(host.currentPresetName(), '公开预设');
+    assert.deepEqual(host.listWorldbooks(), ['公开世界书']);
+    assert.deepEqual(await host.writeWorldEntries('公开世界书', [{ content: '初稿' }]), [8]);
+    await host.updateWorldEntry('公开世界书', 8, { content: '改稿' });
+    assert.equal((await host.readWorldbook('公开世界书'))[0].content, '改稿');
+    delete context.reloadWorldInfoEditor;
+    assert.equal(await host.deleteWorldEntries('公开世界书', [8]), 1);
+    assert.deepEqual(calls, ['save', 'refresh', 'save', 'refresh', 'save', 'fallback']);
+  });
   await test('自动保存刷新柏宝箱缓存，新分组保留且不触发导入迁移提示', async () => {
     const s = setup(), next = fixture();
     next.extensions.baibaiToolkit.presetPromptGroups.groups.push({ id: 'new', name: '新组' });

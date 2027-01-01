@@ -65,12 +65,14 @@ async function balAcctToken(site, signal = null) {
 }
 const balAcctLabel = (site) => `焦香鸡翅·${site.name || "站点"}·系统访问令牌`;
 // token 为空：停用（删掉令牌）
-async function balSetAcct(site, uid, token) {
+async function balSetAcct(site, uid, token, { oldHostKey = null } = {}) {
   const old = site.acct;
+  const prevHostKey = oldHostKey || old?.hostKey || hostSecretKeyFor(site.url);
   const localId = old?.localId || `${site.id}.acct`;
   uid = String(uid || "").trim();
   token = String(token || "").trim().replace(/^Bearer\s+/i, "");
   if (!token) {
+    await deleteSecretQuiet(prevHostKey, old?.hostSecretId);
     if (old?.secretId) await dropKey("custom", old.secretId);
     setLocalKey(localId, null);
     delete site.acct;
@@ -80,7 +82,12 @@ async function balSetAcct(site, uid, token) {
     const secretId = await storeKey("custom", token, balAcctLabel(site));
     if (old?.secretId && old.secretId !== secretId) await dropKey("custom", old.secretId);
     setLocalKey(localId, null);
+    const host = providerRequestsApi() && await storeHostKey(site.url, token, balAcctLabel(site));
+    if (old?.hostSecretId && (old.hostSecretId !== host?.id || prevHostKey !== host?.hostKey)) {
+      await deleteSecretQuiet(prevHostKey, old.hostSecretId);
+    }
     site.acct = { uid, secretId };
+    if (host?.id) Object.assign(site.acct, { hostSecretId: host.id, hostKey: host.hostKey });
     return true;
   }
   if (!setLocalKey(localId, token)) return false;
@@ -96,6 +103,7 @@ function balAcctUpload() {
     let n = 0;
     for (const site of settings().sites || []) {
       if (!site.acct || site.acct.secretId) continue;
+      if (site.acct.tokenHostKey && site.acct.tokenHostKey !== hostSecretKeyFor(site.url)) continue;
       const token = balAcctLocal(site);
       if (!token) continue;
       try {
@@ -198,7 +206,7 @@ async function balKey(live) {
 // 2.8.8 浏览器拦下（跨域）时，中转站经酒馆后台查询：借用酒馆拉取模型列表的接口（/status），
 // 网址末尾加「#」，酒馆拼上的「/models」落在 # 之后不发出，请求的就是余额接口本身；secret_id 指定用当前连接的密钥。
 // 酒馆收到站点的非 2xx 时只回 { error: true }，看不到状态码，按「站点返回错误」处理。返回 null 表示这条路走不通
-async function balViaST(url, live, headers = null, signal = null, ms = 8000) {
+async function balViaST(url, live, headers = null, signal = null, ms = 15000) {
   // 2.11.12 查的不是当前连接（live.site）又没有密钥库编号时，酒馆会用当前连接的密钥，不能发给别的站点；附加请求头自带令牌时除外
   if (live.site && !live.secretId && !/^Authorization:/im.test(headers || "")) return null;
   let r;
@@ -211,13 +219,40 @@ async function balViaST(url, live, headers = null, signal = null, ms = 8000) {
     }, ms, signal, readSiteJson);
   } catch (e) {
     if (signal?.aborted) throw e;
-    return null;
+    return { netError: true, message: e?.message || String(e) };
   }
-  if (!r.ok) return null;
+  if (!r.ok) return { httpError: true, status: r.status, detail: r.detail || "" };
   const d = r.data;
   if (!d || d.error === true) return { failed: true };
   return { data: d };
 }
+function balViaError(via) {
+  if (via?.httpError) return `酒馆转发返回 HTTP ${via.status}${via.detail ? "：" + via.detail : ""}`;
+  if (via?.netError) return "酒馆转发失败：" + via.message;
+  if (via?.failed) return "站点拒绝了查询（经酒馆转发），请核对系统访问令牌和用户 ID";
+  return "";
+}
+async function providerRequestJson(url, { headers, signal, ms = 15000 } = {}) {
+  // 认证由酒馆按主机添加，调用方只允许传入这两种头。
+  const safe = { Accept: "application/json" };
+  if (headers?.["New-Api-User"]) safe["New-Api-User"] = headers["New-Api-User"];
+  try {
+    return await withRequestTimeout(ms, signal, async (child) => {
+      const res = await providerRequestsApi().send({ url, method: "GET", headers: safe, signal: child });
+      const text = await res.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch {}
+      return { reached: true, ok: res.ok, status: res.status, data, text: text.slice(0, 200) };
+    });
+  } catch (error) {
+    if (signal?.aborted) throw new Error("已取消");
+    return { reached: false, error };
+  }
+}
+const balProviderUrls = {
+  openrouter: "https://openrouter.ai/api/v1/credits",
+  deepseek: "https://api.deepseek.com/user/balance"
+};
 // 先直接请求；浏览器拦下（跨域）时，中转站经酒馆后台查询，其他再试酒馆的转发（config.yaml 打开 enableCorsProxy 才有）
 const balCorsError = "请求被浏览器拦截（站点不允许跨域）；可在酒馆 config.yaml 打开 enableCorsProxy 后重试";
 function balBudget(signal, deadline, ms) {
@@ -231,7 +266,7 @@ async function balFetch(url, key, live = null, signal = null, route = {}) {
   const origin = balOrigin(url);
   const cors = signal && signal === BAL.abort?.signal ? BAL.batchCorsOrigins : null;
   const opt = { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }, cache: "no-store" };
-  let r;
+  let r, viaError = "";
   const skipDirect = live?.source === "custom" && !route.direct && cors?.has(origin);
   const direct = async () => {
     const ms = budget(6000);
@@ -246,8 +281,14 @@ async function balFetch(url, key, live = null, signal = null, route = {}) {
     }
   };
   if (key && !skipDirect) r = await direct();
+  if (!r && url === balProviderUrls[live?.source] && providerRequestsApi()?.hasKey?.(url)) {
+    const pr = await providerRequestJson(url, { signal, ms: budget(15000) });
+    if (pr.reached) r = pr;
+    else viaError = "酒馆官方转发失败：" + (pr.error?.message || String(pr.error));
+  }
   if (!r && live?.source === "custom") {
-    const via = await balViaST(url, live, null, signal, budget(8000));
+    const via = await balViaST(url, live, null, signal, budget(15000));
+    viaError = balViaError(via);
     if (via?.data) return via.data;
     if (via?.failed) {
       // 同源的不同密钥可能有不同权限。转发失败时给尚未直连的分组一次机会。
@@ -256,18 +297,18 @@ async function balFetch(url, key, live = null, signal = null, route = {}) {
     }
   }
   if (!r) {
-    if (!key) throw new Error(live?.site ? "取不到这个站点的密钥" : "取不到当前连接的密钥");
-    if (balCorsProxyOff) throw new Error(balCorsError);
+    if (!key) throw new Error(viaError || (live?.site ? "取不到这个站点的密钥" : "取不到当前连接的密钥"));
+    if (balCorsProxyOff) throw new Error(viaError || balCorsError);
     const ms = budget(8000);
     try {
       r = await fetchWithTimeout(stUrl("proxy/" + url), opt, ms, signal, readSiteJson);
     } catch (e) {
       if (signal?.aborted) throw e;
-      throw new Error("请求被浏览器拦截（站点不允许跨域）");
+      throw new Error(viaError || "请求被浏览器拦截（站点不允许跨域）");
     }
     if (r.status === 404) {
       balCorsProxyOff = true;
-      throw new Error(balCorsError);
+      throw new Error(viaError || balCorsError);
     }
   }
   if (r.status === 401 || r.status === 403) throw new Error("密钥无效或无权查询余额");
@@ -326,14 +367,14 @@ async function balRelay(base, key, live = null, signal = null) {
 }
 async function balQueryRaw(live, key, signal) {
   if (live.source === "openrouter") {
-    const d = (await balFetch("https://openrouter.ai/api/v1/credits", key, live, signal)).data || {};
+    const d = (await balFetch(balProviderUrls.openrouter, key, live, signal)).data || {};
     const total = balNum(d.total_credits);
     const used = balNum(d.total_usage);
     if (total == null) throw new Error("OpenRouter 没有返回余额");
     return { bal: total - (used || 0), used, cur: "$" };
   }
   if (live.source === "deepseek") {
-    const d = await balFetch("https://api.deepseek.com/user/balance", key, live, signal);
+    const d = await balFetch(balProviderUrls.deepseek, key, live, signal);
     const info = (d.balance_infos || []).find((x) => x.currency === "CNY") || (d.balance_infos || [])[0];
     const bal = balNum(info?.total_balance);
     if (bal == null) throw new Error("DeepSeek 没有返回余额");
@@ -346,43 +387,81 @@ async function balQueryRaw(live, key, signal) {
   throw new Error("此连接类型没有余额接口");
 }
 // 2.11.4 账户余额：/api/user/self 给剩余额度 quota、已用额度 used_quota；/api/status 给换算单位（quota_per_unit，默认 500000 = $1）。
-// 令牌放在 Authorization，用户 ID 放在 New-Api-User（NewAPI 要求）。浏览器拦下（跨域）时经酒馆后台转发：这两项写进附加请求头，盖过酒馆自己的 Authorization
-async function balAccount(live, acct, tok, signal = null) {
+async function balAccount(live, acct, tok, signal = null, siteOpt = null) {
   const cors = signal && signal === BAL.abort?.signal ? BAL.batchCorsOrigins : null;
   const origin = balOrigin(live.url);
+  const api = providerRequestsApi();
+  const site = siteOpt || balSiteOf(live);
+  if (signal?.aborted) throw new Error("已取消");
+  const tokenHost = acct.tokenHostKey || acct.hostKey;
+  if (tokenHost && tokenHost !== hostSecretKeyFor(live.url)) throw new Error("站点域名已更改，请在「账户设置」重新填写系统访问令牌");
+  if (api && !acct.hostSecretId && tok.value && site) {
+    const host = await storeHostKey(live.url, tok.value, balAcctLabel(site));
+    if (host?.id) {
+      Object.assign(acct, { hostSecretId: host.id, hostKey: host.hostKey });
+      saveSettings();
+    }
+  }
+  const hint = api && !acct.hostSecretId && !tok.value ? "；可在「账户设置」重新粘贴一次系统访问令牌以启用酒馆官方转发" : "";
   const uidHead = acct.uid ? { "New-Api-User": String(acct.uid) } : {};
   const get = async (path, headers, viaHeaders = headers) => {
-    let r = null;
-    // 读不回令牌全文时不直接请求，只经酒馆后台转发
-    if ((!path.startsWith("/api/user/") || tok.value) && !cors?.has(origin)) {
+    const url = origin + path;
+    const user = path.startsWith("/api/user/");
+    const canSend = !user || !!tok.value;
+    const options = { headers: { Accept: "application/json", ...headers }, cache: "no-store" };
+    const failures = [];
+    const accountData = (r) => {
+      if (!r.ok) {
+        const msg = r.data?.message || r.data?.error?.message || r.text || r.detail;
+        const reason = [401, 403].includes(r.status) ? "，请核对系统访问令牌和用户 ID" : "";
+        throw new Error(`站点返回 HTTP ${r.status}${reason}${msg ? "：" + String(msg).slice(0, 200) : ""}`);
+      }
+      if (!r.data) throw new Error("站点返回的不是账户数据");
+      return r.data;
+    };
+    const entries = mods.secrets?.secret_state?.[acct.hostKey];
+    if (api && acct.hostSecretId && acct.hostKey === hostSecretKeyFor(url)
+        && Array.isArray(entries) && entries.some((e) => e.active && e.id === acct.hostSecretId)) {
+      const pr = await providerRequestJson(url, { headers: user ? uidHead : {}, signal });
+      if (pr.reached) return accountData(pr);
+      failures.push("官方转发失败：" + (pr.error?.message || String(pr.error)));
+    }
+    if (canSend && !cors?.has(origin)) {
+      let direct;
       try {
-        r = await fetchWithTimeout(origin + path, { headers: { Accept: "application/json", ...headers }, cache: "no-store" }, 6000, signal, readSiteJson);
+        direct = await fetchWithTimeout(url, options, 8000, signal, readSiteJson);
       } catch (e) {
         if (signal?.aborted) throw e;
         cors?.add(origin);
+        failures.push("直连失败：" + e.message);
+      }
+      if (direct) return accountData(direct);
+    }
+    // 酒馆按编号取出令牌时只附加用户 ID。
+    const yaml = Object.entries(viaHeaders).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n");
+    const via = await balViaST(url, user && tok.secretId ? { ...live, secretId: tok.secretId } : live, yaml || "{}", signal);
+    if (via?.data) return via.data;
+    failures.unshift(balViaError(via) || "酒馆转发缺少密钥编号");
+    if (canSend && !balCorsProxyOff) {
+      try {
+        const proxy = await fetchWithTimeout(stUrl("proxy/" + url), options, 8000, signal, readSiteJson);
+        if (proxy.status === 404) balCorsProxyOff = true;
+        else return accountData(proxy);
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        failures.push("代理失败：" + e.message);
       }
     }
-    if (r) {
-      if (r.status === 401 || r.status === 403) throw new Error("系统访问令牌或用户 ID 不对");
-      if (!r.ok) throw new Error(`站点返回 ${r.status}`);
-      const d = r.data;
-      if (!d) throw new Error("站点返回的不是账户数据");
-      return d;
-    }
-    // 经酒馆转发：令牌在密钥库里时由酒馆按编号取出放进 Authorization，只附加用户 ID；否则令牌写进附加请求头
-    const yaml = Object.entries(viaHeaders).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n");
-    const via = await balViaST(origin + path, path.startsWith("/api/user/") && tok.secretId ? { ...live, secretId: tok.secretId } : live, yaml || "{}", signal);
-    if (via?.data) return via.data;
-    throw new Error(via?.failed ? "站点拒绝了查询（经酒馆转发），请核对系统访问令牌和用户 ID" : "请求被浏览器拦截，经酒馆转发也未成功");
+    throw new Error(failures.join("；") + hint);
   };
-  if (!tok.value && !tok.secretId) throw new Error("没有系统访问令牌，请在「账户查询设置」中重新填写");
+  if (!tok.value && !tok.secretId && !acct.hostSecretId) throw new Error("没有系统访问令牌，请在「账户查询设置」中重新填写" + hint);
   const auth = tok.value ? { Authorization: `Bearer ${tok.value}`, ...uidHead } : uidHead;
   const self = await get("/api/user/self", auth, tok.secretId ? uidHead : auth);
   if (self?.success === false) throw new Error(self.message ? `站点：${self.message}` : "系统访问令牌或用户 ID 不对");
   const q = balNum(self?.data?.quota), u = balNum(self?.data?.used_quota);
   if (q == null) throw new Error("站点没有返回账户额度");
   let st = {};
-  try { st = (await get("/api/status", {}))?.data || {}; } catch {}
+  try { st = (await get("/api/status", {}))?.data || {}; } catch (e) { if (signal?.aborted) throw e; }
   const per = balNum(st.quota_per_unit) || 5e5;
   const rate = st.quota_display_type === "CNY" ? balNum(st.usd_exchange_rate) : null;
   const k = rate || 1;
@@ -393,13 +472,14 @@ async function balAccount(live, acct, tok, signal = null) {
 async function balRun(live, getKey, gen = false, { signal = null, site: siteOpt = null } = {}) {
   const acct = balAcctOf(live, siteOpt);
   let r;
-  if (acct) r = await balAccount(live, acct, await balAcctToken(siteOpt || balSiteOf(live), signal), signal);
+  if (acct) r = await balAccount(live, acct, await balAcctToken(siteOpt || balSiteOf(live), signal), signal, siteOpt);
   else {
     const k = await getKey();
-    // 中转站读不到密钥时改由酒馆后台查询；其他类型仍需密钥全文
-    if (live.source !== "custom" || live.site && !live.secretId) {
+    const providerUrl = balProviderUrls[live.source];
+    const canRelay = live.source === "custom" && (!live.site || live.secretId);
+    if (!k.value && !canRelay && !(providerUrl && providerRequestsApi()?.hasKey?.(providerUrl))) {
       if (k.blocked) throw new Error("酒馆不允许读取密钥（config.yaml 中 allowKeysExposure 为 false）");
-      if (!k.value) throw new Error(!live.site ? "取不到当前连接的密钥" : live.secretId ? "取不到这个站点的密钥" : "没有保存密钥，点站点名填写");
+      throw new Error(!live.site ? "取不到当前连接的密钥" : live.secretId ? "取不到这个站点的密钥" : "没有保存密钥，点站点名填写");
     }
     r = await balQueryRaw(live, k.value || null, signal);
   }

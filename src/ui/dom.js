@@ -290,7 +290,7 @@ const onTipBtn = (e) => {
 };
 // 2.12.20 输入方式：按 Tab、方向键时给面板记 data-kbd，按下鼠标、手指时去掉；输入框的粗外圈只在键盘导航时出现
 // 挂到 window/document 的手势随面板销毁，避免脚本重载后旧实例继续响应。
-const panelEvents = new AbortController();
+let panelEvents = new AbortController();
 function panelListen(target, event, fn, capture = false) {
   target.addEventListener(event, fn, { capture, signal: panelEvents.signal });
 }
@@ -307,6 +307,7 @@ function setRoot(el2) {
   if (!el2) return;
   cleanups.push(() => {
     panelEvents.abort();
+    panelEvents = new AbortController();
     for (const stop of panelObservers) stop();
     panelObservers.clear();
     rootEl = null;

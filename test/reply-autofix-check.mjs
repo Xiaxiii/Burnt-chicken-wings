@@ -72,7 +72,16 @@ try {
   assert.equal(await page.locator('[data-page=reply] [data-r=autofix]').isChecked(), true);
   await page.evaluate(() => window.__presetAtelier.open('reply-check'));
   await page.click('[data-page=reply] [data-r=latest]');
+  // 保存挂起时仍应完成撤销，保留内存改动，并提示用户核实落盘情况。
+  const warning = page.waitForEvent('console', { predicate: m => m.type() === 'warning' && m.text().includes('saveChat 超时'), timeout: 16000 });
+  await page.evaluate(() => {
+    const c = window.SillyTavern.getContext();
+    window.originalSave = c.saveChat;
+    c.saveChat = () => new Promise(() => {});
+  });
   await page.locator('[data-page=reply] [data-r=undo-auto]').click();
+  await warning;
+  await page.evaluate(() => { window.SillyTavern.getContext().saveChat = window.originalSave; });
   await page.locator('[data-page=reply] [data-r=result]', { hasText: '已撤销自动修正' }).waitFor();
   assert.equal((await chat()).mes, LEAK, '撤销后恢复原文');
   await page.evaluate(() => window.__presetAtelier.open('organize'));

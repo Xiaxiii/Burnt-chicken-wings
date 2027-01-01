@@ -1214,25 +1214,24 @@ function applyFloatBall() {
   placeBall(ball);
   document.body.append(ball);
 }
+var slashRegistered = false;
 function registerSlash() {
+  if (slashRegistered) return;
+  const callback = () => {
+    if (!booted) return "";
+    open();
+    return "";
+  };
   try {
-    const c2 = ctx();
-    if (c2.SlashCommandParser && c2.SlashCommand) {
-      c2.SlashCommandParser.addCommandObject(c2.SlashCommand.fromProps({
-        name: "atelier",
-        aliases: ["焦香鸡翅"],
-        helpString: "打开焦香鸡翅",
-        callback: () => {
-          open();
-          return "";
-        }
+    const c = ctx();
+    if (c.SlashCommandParser && c.SlashCommand) {
+      c.SlashCommandParser.addCommandObject(c.SlashCommand.fromProps({
+        name: "atelier", aliases: ["焦香鸡翅"], helpString: "打开焦香鸡翅", callback
       }));
-    } else if (c2.registerSlashCommand) {
-      c2.registerSlashCommand("atelier", () => {
-        open();
-        return "";
-      }, ["焦香鸡翅"], "打开焦香鸡翅");
-    }
+    } else if (c.registerSlashCommand) {
+      c.registerSlashCommand("atelier", callback, ["焦香鸡翅"], "打开焦香鸡翅");
+    } else return;
+    slashRegistered = true;
   } catch (e) {
     console.warn("[焦香鸡翅] 注册斜杠命令失败", e);
   }
@@ -1437,7 +1436,7 @@ function bindEvents() {
   bindAuxApi(on, et2);
   bindBalanceWatch(on, et2);
 }
-async function start() {
+async function start(generation) {
   const prev = globalThis.__presetAtelier;
   if (prev && prev.kind === "extension" && BUILD_KIND === "script") {
     console.info("[焦香鸡翅] 已经装了扩展版，脚本版不再启动");
@@ -1449,8 +1448,11 @@ async function start() {
     } catch {
     }
   }
-  jankStart();
   await initHost();
+  // 动态导入期间可能已经禁用，甚至又启用了新一轮。
+  if (!booted || generation !== bootGeneration) return;
+  jankStart();
+  cleanups.push(() => { JANK.started = false; });
   migrateApiRule();
   watchMirrorWrites();
   const checkpointAll = () => { for (const d of dirtyDrafts()) checkpoint(d); };
@@ -1490,6 +1492,9 @@ async function start() {
     open,
     jank: jankSummary,
     destroy() {
+      if (globalThis.__presetAtelier !== this) return;
+      delete globalThis.__presetAtelier;
+      disposeCleanFetch();
       clearInterval(timer);
       cleanups.splice(0).forEach((f) => {
         try {
@@ -1497,6 +1502,8 @@ async function start() {
         } catch {
         }
       });
+      document.documentElement.classList.remove("pa-open");
+      pages = {};
       document.getElementById("pa-root")?.remove();
       document.getElementById("pa-style")?.remove();
       document.getElementById("pa-menu-entry")?.remove();

@@ -75,16 +75,17 @@ try {
   assert.match(await page.locator('[data-vf=result]').innerText(),/bcw_private/);
   assert(!(await page.locator('[data-vf=result]').innerText()).includes('变量正文不得送入审查'));
   await page.check('[data-vf=watch]');
-  await page.locator('.pa-sheet-actions .pa-btn').filter({hasText:'关闭'}).click();
-  await page.waitForTimeout(200);
+  // 变量和回复现在是独立页面，切页即可离开，不再弹出工具窗口。
+  await page.evaluate(() => window.__presetAtelier.open('cot'));
   await page.evaluate(async()=>{
-    const c=window.SillyTavern.getContext(); await c.eventSource.emit(c.eventTypes.GENERATION_AFTER_COMMANDS,'normal',{},false);
+    const c=window.SillyTavern.getContext(); await c.eventSource.emit(c.eventTypes.GENERATION_STARTED,'normal',{},false); await c.eventSource.emit(c.eventTypes.GENERATION_AFTER_COMMANDS,'normal',{},false);
     c.variables.local.set('bcw_zero',1);await c.eventSource.emit(c.eventTypes.GENERATION_ENDED,c.chat.length);
   });
   await page.evaluate(() => window.__presetAtelier.open('vars'));
   await page.locator('[data-vf=result] details').filter({hasText:'最近一次生成前后变化'}).locator('summary').click();
+  await page.locator('[data-vf=result] details[open]').getByText(/bcw_zero.*变化/).first().waitFor();
   assert.match(await page.locator('[data-vf=result]').innerText(),/bcw_zero.*变化/);
-  await page.locator('.pa-sheet-actions .pa-btn').filter({hasText:'关闭'}).click();await page.waitForTimeout(200);
+  await page.uncheck('[data-vf=watch]');
   console.log('✓ 真实酒馆变量接口、顺序风险、状态读取与生成前后对比');
 
   const text='我需要先检查用户给我的写作要求。{{setvar::bcw_attack::不应执行}} 正文开始。';
@@ -93,7 +94,8 @@ try {
   },text);
   const chatBefore=await page.evaluate(()=>JSON.stringify(window.SillyTavern.getContext().chat));
   await page.evaluate(() => window.__presetAtelier.open('reply-ai'));
-  await page.locator('.pa-sheet details').filter({hasText:'AI 语义审查（可选）'}).locator('summary').click();
+  const more = page.locator('[data-page=reply] [data-r=more]');
+  if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
   await page.click('[data-r=ai-latest]');
   await page.waitForFunction(()=>document.querySelector('[data-r=semantic-result]')?.textContent.includes('模型标记了疑似内部分析'),null,{timeout:15000});
   assert.match(await page.locator('[data-r=semantic-result]').innerText(),/我需要先检查用户给我的写作要求/);

@@ -8,7 +8,11 @@ import { choose } from "./choose.mjs";
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME || undefined });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 const errs = []; page.on("pageerror", (e) => errs.push(e.message));
-await page.route("**/api/secrets/rotate", (r) => r.fulfill({ status: 404, body: "" }));
+let rotations = 0;
+await page.route("**/api/secrets/rotate", (r) => {
+  rotations++;
+  return r.fulfill({ status: 404, body: "" });
+});
 await page.goto("http://127.0.0.1:8765/test/site/index.html");
 await page.waitForFunction(() => window.__presetAtelier?.open, null, { timeout: 15000 });
 const fail = [];
@@ -27,7 +31,7 @@ await page.evaluate(async (F) => {
   ctx.getChatCompletionModel = () => window.__mock.live.custom_model;
   window.__sent = [];
   ctx.ChatCompletionService = {
-    presetToGeneratePayload: (_p, _o, params) => ({ ...params, chat_completion_source: window.__mock.live.chat_completion_source, custom_url: window.__mock.live.custom_url, reverse_proxy: "https://rp.example", proxy_password: "pw", custom_include_body: "a: 1" }),
+    presetToGeneratePayload: (_p, _o, params) => ({ ...params, chat_completion_source: window.__mock.live.chat_completion_source, custom_url: window.__mock.live.custom_url, reverse_proxy: "https://rp.example", proxy_password: "pw", custom_include_body: "a: 1", custom_auth: { mode: "header" }, additional_parameters: { main: true }, secret_id: "k-main" }),
     async sendRequest(payload) {
       window.__sent.push({ payload: JSON.parse(JSON.stringify(payload)), active: window.__active() });
       if (window.__hold) await window.__hold;
@@ -90,12 +94,36 @@ check(/可用/.test(t1.res), "测试结果：" + t1.res);
 const pl = t1.sent.payload;
 check(pl.chat_completion_source === "custom" && pl.custom_url === "https://ark.example/api/v3" && pl.model === "doubao-pro", "请求改发到渠道的网址和模型");
 check(!("reverse_proxy" in pl) && !("proxy_password" in pl) && !("custom_include_body" in pl), "主 API 的反向代理和自定义请求体不带过去");
+check(!("custom_auth" in pl) && !("additional_parameters" in pl) && !("secret_id" in pl), "渠道不继承主连接的认证、附加参数和密钥编号");
 check(t1.sent.active === "k-hs" && pl.stream === true, "发出时用的是站点的密钥（流式）");
 check(t1.active === "k-main", "收到回复后换回主 API 的密钥");
 await chRow(sf.id).locator('[data-a="test"]').click();
 await page.waitForSelector(`.pa-aux-ch[data-ch="${sf.id}"] .pa-live-res`, { timeout: 5000 });
 const t2 = await page.evaluate(() => ({ sent: window.__sent.at(-1), active: window.__active() }));
 check(t2.sent.payload.custom_url === "https://api.sf.example/v1" && t2.sent.payload.model === "Qwen/Qwen3-8B" && t2.sent.active === sf.secretId && t2.active === "k-main", "只在副 API 用的渠道：用自己的网址、模型和密钥，发完换回");
+// ST 1.20.2 直传编号，不依赖 providerRequests.send，也不临时修改全局密钥。
+const beforeDirect = rotations;
+const testChannel = chRow(a1.channels[0].id).locator('[data-a="test"]');
+const beforeSent = await page.evaluate(() => {
+  window.SillyTavern.getContext().providerRequests = { apiVersion: 1 };
+  return window.__sent.length;
+});
+await testChannel.click();
+await page.waitForFunction((n) => window.__sent.length > n, beforeSent);
+const direct = await page.evaluate(() => window.__sent.at(-1));
+check(direct.payload.secret_id === "k-hs" && direct.payload.stream === false && !("custom_auth" in direct.payload) && !("additional_parameters" in direct.payload), "直传渠道编号，关闭流式并清除托管连接参数");
+check(direct.active === "k-main" && rotations === beforeDirect, "新版请求全程不切换主密钥");
+await page.evaluate(() => {
+  const keys = window.__secrets();
+  window.removedKey = keys.splice(keys.findIndex((x) => x.id === "k-hs"), 1)[0];
+});
+await testChannel.click();
+await chRow(a1.channels[0].id).locator(".pa-live-res.bad").waitFor({ timeout: 5000 });
+check((await chRow(a1.channels[0].id).innerText()).includes("已不存在") && await page.evaluate(() => window.__sent.length) === beforeSent + 1 && rotations === beforeDirect, "密钥已删除时明确提示，不发送请求或切换密钥");
+await page.evaluate(() => {
+  window.__secrets().push(window.removedKey);
+  delete window.SillyTavern.getContext().providerRequests;
+});
 // 已保存密钥的渠道：拉取 91 个模型后可以搜索、取消或选中保存
 const targetModel = "deepseek-ai/DeepSeek-V4.1-Flash";
 const models = ["Qwen/Qwen3-8B", ...Array.from({ length: 89 }, (_, i) => `Qwen/mock-${i}`), targetModel];
@@ -247,7 +275,7 @@ await page.waitForTimeout(300);
 await aiBtn.click();
 await page.waitForSelector(".pa-aip-grp");
 const f = await page.evaluate(() => ({ sent: window.__sent.at(-1), label: document.querySelector('.pa-aip [data-x="label"]').textContent }));
-check(f.label === "主 API" && f.sent.payload.reverse_proxy === "https://rp.example" && f.sent.payload.stream === false && f.sent.active === "k-main", "跟随主 API 时照主 API 的设置发出：" + f.label);
+check(f.label === "主 API" && f.sent.payload.reverse_proxy === "https://rp.example" && f.sent.payload.custom_auth?.mode === "header" && f.sent.payload.secret_id === "k-main" && f.sent.payload.stream === false && f.sent.active === "k-main", "跟随主 API 时照主 API 的设置发出：" + f.label);
 await page.screenshot({ path: "test/shots/aux-suture.png" });
 await page.click(`${top} .pa-sheet-x`);
 await page.waitForTimeout(300);

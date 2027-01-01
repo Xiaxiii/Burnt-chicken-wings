@@ -12,6 +12,7 @@ function fixture() {
   const mods = { secrets: { rotateSecret() {} } };
   const host = {
     settings: () => store, saveSettings: () => {}, liveConnection: () => ({ model: 'current-model' }), SOURCES: { custom: { secret: 'api_key_custom' } }, keyView: (site) => site, mods, getLocalKey: () => null,
+    supportsDirectSecretId: () => false,
     activateSecret: async (k, id) => { secrets[k].forEach((x) => { x.active = x.id === id; }); }, readSecretState: async () => secrets,
     explainApiError: (st, t) => t, errStatus: () => 0, apiErrorText: () => ''
   };

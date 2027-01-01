@@ -377,6 +377,22 @@ function replyMessageSnapshot(index) {
   if (!m) return null;
   return JSON.stringify([replyChatKey(c), index, m.swipe_id ?? null, m.mes, m.extra?.reasoning ?? null]);
 }
+async function saveChatWithTimeout(c, ms = 10000) {
+  let timer;
+  const timeout = Symbol("saveChat timeout");
+  try {
+    const result = await Promise.race([
+      Promise.resolve(c.saveChat?.()),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(timeout), ms); })
+    ]);
+    if (result === timeout) {
+      console.warn("[焦香鸡翅] saveChat 超时，尚未确认聊天已保存");
+      toast("修改已保留在当前页面，酒馆还没确认保存。请稍后核对，暂时不要刷新页面。", "warning");
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function writeReplyMessage(index, mes, reasoning) {
   const c = ctx(), m = c.chat[index];
   m.mes = mes;
@@ -395,7 +411,7 @@ async function writeReplyMessage(index, mes, reasoning) {
   // 与酒馆手动编辑一致地通知，让其他扩展（如状态栏渲染）按新原文刷新
   if (ev?.MESSAGE_EDITED) await c.eventSource?.emit(ev.MESSAGE_EDITED, index);
   if (ev?.MESSAGE_UPDATED) await c.eventSource?.emit(ev.MESSAGE_UPDATED, index);
-  await c.saveChat?.();
+  await saveChatWithTimeout(c);
 }
 async function applyReplyFix(index, plan, snapshot) {
   if (replyMessageSnapshot(index) !== snapshot) throw new Error("这条回复已变化，请重新检查");
