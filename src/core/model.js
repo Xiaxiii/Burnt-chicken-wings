@@ -141,25 +141,28 @@ var Draft = class {
   // ---------- 撤销 ----------
   snapshot(label) {
     // 除条目外，预设的其他设置（温度等参数、各角色的条目顺序）和分组格式也记下：恢复备份这类整份替换的操作才能完整撤销
-    const { prompts: _p, extensions: _e, ...rest } = this.preset;
+    // 快照必须与后续修改隔离。保存时只序列化一次，实际撤销时再解析。
+    const { prompts, extensions, ...rest } = this.preset;
     const h = {
-      label, prompts: clone(this.preset.prompts), groups: clone(this.groups), extensions: clone(this.preset.extensions), rest: clone(rest),
+      label, promptsJson: JSON.stringify(prompts),
+      stateJson: JSON.stringify({ groups: this.groups, extensions, rest }),
       flags: { hadBaibai: this.hadBaibai, hadEntryGrouping: this.hadEntryGrouping, loadedGroupIds: [...(this.loadedGroupIds || [])] },
       groupSnap: [...(this._groupSnap || new Map()).entries()].map(([k, v]) => [k, { ...v }])
     };
     this.history.push(h);
     // 每份快照都是整份预设。大预设少留几份，免得手机内存吃紧整页重载
-    if (!this._snapSize) {
-      try { this._snapSize = JSON.stringify(h.prompts).length; } catch { this._snapSize = 0; }
-    }
+    if (!this._snapSize) this._snapSize = h.promptsJson.length;
     const cap = this._snapSize > 1e6 ? 15 : this._snapSize > 3e5 ? 30 : 60;
     while (this.history.length > cap) this.history.shift();
     this.dirty = true;
     this.rev = (this.rev || 0) + 1;
   }
   undo() {
-    const h = this.history.pop();
-    if (!h) return null;
+    const saved = this.history.pop();
+    if (!saved) return null;
+    const h = saved.stateJson
+      ? { ...saved, ...JSON.parse(saved.stateJson), prompts: JSON.parse(saved.promptsJson) }
+      : saved;
     if (h.rest) {
       this.preset = { ...h.rest, prompts: h.prompts, extensions: h.extensions || {} };
       this.hadBaibai = h.flags.hadBaibai;

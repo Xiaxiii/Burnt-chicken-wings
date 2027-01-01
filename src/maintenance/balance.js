@@ -362,8 +362,25 @@ async function balRelay(base, key, live = null, signal = null) {
       return { bal: left / per, used, cur: "$" };
     }
   } catch { balBudget(signal, deadline, 0); }
+  // Sub2API：钱包、密钥配额及订阅均通过普通 API Key 查询。
+  try {
+    const raw = await get(`${u.origin}/v1/usage`);
+    const d = raw?.data && typeof raw.data === "object" && raw.remaining == null && raw.balance == null ? raw.data : raw;
+    if (d?.isValid === false) throw new Error("密钥已失效或已停用");
+    if (d && typeof d === "object" && (d.remaining != null || d.balance != null || d.quota || d.subscription || d.usage?.total || d.mode === "unrestricted" || d.mode === "quota_limited")) {
+      const unit = String(d.unit || d.quota?.unit || "").toUpperCase();
+      const cur = unit === "CNY" || unit === "RMB" ? "¥" : "$";
+      const bal = balNum(d.remaining ?? d.balance ?? d.quota?.remaining);
+      const used = balNum(d.quota?.used ?? d.usage?.total?.actual_cost ?? d.usage?.total?.cost ?? d.subscription?.monthly_usage_usd ?? d.subscription?.daily_usage_usd);
+      if (bal != null) return { bal, used, cur };
+      if (d.rate_limits || used != null) return { bal: null, used, cur, unlimited: true };
+    }
+  } catch (e) {
+    if (/无效|已失效|停用/.test(e.message)) throw e;
+    balBudget(signal, deadline, 0);
+  }
   if (/经酒馆转发/.test(lastErr?.message || "")) throw new Error(key ? "浏览器拦截了直接请求（站点不允许跨域），经酒馆转发也未查到余额" : "经酒馆转发查询，站点未返回余额");
-  throw lastErr && !/站点返回 404/.test(lastErr.message) ? lastErr : new Error("站点没有余额接口（仅支持 OneAPI / NewAPI 类中转站）");
+  throw lastErr && !/站点返回 404/.test(lastErr.message) ? lastErr : new Error("站点没有余额接口（仅支持 OneAPI / NewAPI / Sub2API 类中转站）");
 }
 async function balQueryRaw(live, key, signal) {
   if (live.source === "openrouter") {
@@ -706,11 +723,18 @@ function fmtMoney(v, cur = "$") {
 }
 // 生成结束后自动查（设置里打开时）；10 秒内不重复
 function bindBalanceWatch(on, et2) {
-  if (typeof cleanups !== "undefined") cleanups.push(() => { balStopAll(); balRecCache.clear(); });
-  setTimeout(() => balAcctUpload().catch(() => {}), 3e3);
+  const uploadTimer = setTimeout(() => balAcctUpload().catch(() => {}), 3e3);
+  let queryTimer;
+  if (typeof cleanups !== "undefined") cleanups.push(() => {
+    clearTimeout(uploadTimer);
+    clearTimeout(queryTimer);
+    balStopAll();
+    balRecCache.clear();
+  });
   on(et2.GENERATION_ENDED, () => {
     if (!settings().balanceAuto || !balShown()) return;
     if (Date.now() - (balRecords().at(-1)?.t || 0) < 1e4) return;
-    setTimeout(() => balanceQuery({ gen: true, quiet: true }), 1500);
+    clearTimeout(queryTimer);
+    queryTimer = setTimeout(() => balanceQuery({ gen: true, quiet: true }), 1500);
   });
 }

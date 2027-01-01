@@ -99,7 +99,7 @@ function tkPump() {
   }
 }
 function tkNotify() {
-  if (tkS.notifyT) return;
+  if (tkS.notifyT || !tkS.subs.size) return;
   tkS.notifyT = setTimeout(() => {
     tkS.notifyT = 0;
     for (const f of tkS.subs) {
@@ -109,7 +109,14 @@ function tkNotify() {
 }
 function tkSubscribe(f) {
   tkS.subs.add(f);
-  return () => tkS.subs.delete(f);
+  return () => {
+    tkS.subs.delete(f);
+    if (!tkS.subs.size) {
+      clearTimeout(tkS.notifyT);
+      clearTimeout(tkS.watchT);
+      tkS.notifyT = tkS.watchT = 0;
+    }
+  };
 }
 /** 还有没数完的，且 10 秒没有进展 */
 function tkStalled() {

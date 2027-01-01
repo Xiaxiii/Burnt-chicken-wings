@@ -71,5 +71,10 @@ function mountCompatCard(box, { openHealth } = {}) {
   };
   box.addEventListener("click", handler);
   box.addEventListener("keydown", handler);
-  return { refresh: () => { box.querySelector(".pa-set-quick").innerHTML = quickHtml(); box.querySelector(".pa-set-sum").textContent = sumText(); } };
+  return {
+    destroy() {
+      box.removeEventListener("click", handler);
+      box.removeEventListener("keydown", handler);
+    },
+    refresh: () => { box.querySelector(".pa-set-quick").innerHTML = quickHtml(); box.querySelector(".pa-set-sum").textContent = sumText(); } };
 }

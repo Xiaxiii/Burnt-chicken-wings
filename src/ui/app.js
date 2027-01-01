@@ -27,6 +27,42 @@ var PAGE_EL = {};
 var navSvg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${NAV_ICON[k]}</svg>`;
 var rootEl2;
 var pages = {};
+var planApi = null;
+function ensurePage(key) {
+  if (pages[key]) return pages[key];
+  const app = {
+    showOrganize(ids) {
+      show("organize");
+      pages.organize?.focusIds?.(ids);
+    },
+    show: (k) => show(k)
+  };
+  const pageEl = (k) => rootEl2.querySelector(`[data-page="${k}"]`);
+  const page = pageEl(key);
+  switch (key) {
+    case "schemes":
+    case "conn":
+      planApi = mountPlan(pageEl("schemes"), pageEl("conn"));
+      pages.schemes = planApi.schemes;
+      pages.conn = planApi.conn;
+      break;
+    case "look":
+      pages.look = mountLook(page, { goBackup: () => { show("clean"); pages.clean?.showKind?.("local"); } });
+      pages.look.setOptsRender(() => planApi?.opts?.());
+      break;
+    case "organize": pages.organize = mountOrganize(page, app); break;
+    case "books": pages.books = mountBooks(page); break;
+    case "rx": pages.rx = mountRegexPage(page); break;
+    case "cot": pages.cot = mountCot(page, app); break;
+    case "vars": pages.vars = mountVariables(page); break;
+    case "aux": pages.aux = mountAux(page, app); break;
+    case "reply": pages.reply = mountReply(page, { go: app.show }); break;
+    case "suture": pages.suture = mountSuture(page, app); break;
+    case "clean": pages.clean = mountCleanup(page); break;
+    case "health": pages.health = mountHealth(page, { goClean: () => show("clean") }); break;
+  }
+  return pages[key];
+}
 var current = "organize";
 var lastCheckPage = "cot";
 var lastPresetPage = "organize";
@@ -232,7 +268,6 @@ function buildRoot() {
     </div>`);
   document.body.append(rootEl2);
   setRoot(rootEl2);
-  syncViewport(true);
   let vpRaf = 0, settleVv = 0, kbHoldT = 0;
   let narrowLayout = sutureDefaultLayout();
   const syncNextFrame = () => {
@@ -272,6 +307,7 @@ function buildRoot() {
   cleanups.push(() => {
     rootEl2?._paFieldWatch?.stop();
     cancelAnimationFrame(vpRaf);
+    cancelAnimationFrame(rootEl2?._inkRaf);
     clearTimeout(settleVv);
     clearTimeout(kbHoldT);
     rootEl2?.removeEventListener("focusin", syncNextFrame, true);
@@ -282,33 +318,6 @@ function buildRoot() {
     window.visualViewport?.removeEventListener("scroll", onVp);
     window.removeEventListener("scroll", onVp);
   });
-  const app = {
-    showOrganize(ids) {
-      show("organize");
-      pages.organize.focusIds?.(ids);
-    },
-    show: (k) => show(k)
-  };
-  const pageEl = (k) => rootEl2.querySelector(`[data-page="${k}"]`);
-  const look = mountLook(pageEl("look"), { goBackup: () => { show("clean"); pages.clean?.showKind?.("local"); } });
-  const plan = mountPlan(pageEl("schemes"), pageEl("conn"));
-  look.setOptsRender(plan.opts);
-  pages = {
-    organize: mountOrganize(pageEl("organize"), app),
-    books: mountBooks(pageEl("books")),
-    rx: mountRegexPage(pageEl("rx")),
-    cot: mountCot(pageEl("cot"), app),
-    vars: mountVariables(pageEl("vars")),
-    schemes: plan.schemes,
-    conn: plan.conn,
-    aux: mountAux(pageEl("aux"), app),
-    reply: mountReply(pageEl("reply"), { go: (k) => show(k) }),
-    suture: mountSuture(pageEl("suture"), app),
-    clean: mountCleanup(pageEl("clean")),
-    health: mountHealth(pageEl("health"), { goClean: () => show("clean") }),
-    look
-  };
-  applyTheme(rootEl2);
   // 键盘：在条目行、分组头、当作按钮用的行（站点名、导入文件等）上按回车或空格，等于点一下
   rootEl2.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " " || e.defaultPrevented) return;
@@ -340,7 +349,7 @@ function buildRoot() {
       tkRaf = requestAnimationFrame(() => subnav.style.setProperty("--pa-tkw", tkW));
     });
     tkObs.observe(tkbar);
-    cleanups.push(() => tkObs.disconnect());
+    cleanups.push(() => { tkObs.disconnect(); cancelAnimationFrame(tkRaf); });
   }
   rootEl2.querySelector(".pa-subnav").addEventListener("click", (e) => {
     const t = e.target.closest("[data-tab], [data-m]");
@@ -581,7 +590,7 @@ function show(key, sub) {
   const nextPage = rootEl2.querySelector(`.pa-page[data-page="${pk}"]`);
   const pageWasHidden = !!nextPage?.hidden;
   const prevPage = prevKey ? rootEl2.querySelector(`.pa-page[data-page="${PAGE_EL[prevKey] || prevKey}"]`) : null;
-  if (nextPage) {
+  if (nextPage?.classList.contains("pa-page-leaving")) {
     nextPage.getAnimations?.().forEach((x) => x.id === "pa-leave" && x.cancel());
     nextPage.classList.remove("pa-page-leaving");
   }
@@ -591,7 +600,7 @@ function show(key, sub) {
   const enter = pageWasHidden ? replayShown : replay;
   try {
     const subLabel = SUBNAV[sec]?.find(([x]) => x === k)?.[1];
-    jankTime(`显示页面：${sec === "more" ? subLabel : PAGE_TITLE[k] + (subLabel ? " · " + subLabel : "")}`, () => pages[pk].render(k, !wasVisible));
+    jankTime(`显示页面：${sec === "more" ? subLabel : PAGE_TITLE[k] + (subLabel ? " · " + subLabel : "")}`, () => ensurePage(pk).render(k, !wasVisible));
   } catch (e) {
     console.error(e);
     toast("出错：" + e.message, "error");
@@ -686,12 +695,14 @@ function paintSutureLayoutBtn(on) {
 }
 function open(tab, sub) {
   if (!rootEl2) buildRoot();
+  // 已打开时跳页沿用当前主题和视口，避免重复测量整个面板、重播入场动画。
+  const visible = !rootEl2.hidden && rootEl2.dataset.paShown === "1" && !rootEl2.classList.contains("pa-closing");
   rootEl2.querySelectorAll(".pa-page").forEach((page) => { page.hidden = true; });
   dropClean();
   setFocusPreset(currentPresetName());
-  applyTheme(rootEl2);
+  if (!visible || rootEl2.dataset.theme !== effectiveTheme()) applyTheme(rootEl2);
   rootEl2.hidden = false;
-  syncViewport(true);
+  if (!visible) syncViewport(true);
   document.documentElement.classList.add("pa-open");
   document.getElementById("pa-ball")?.setAttribute("hidden", "");
   rootEl2.dataset.paShown = "";
@@ -700,7 +711,7 @@ function open(tab, sub) {
   rootEl2.classList.remove("pa-closing");
   show(tab || current, sub);
   rootEl2.dataset.paShown = "1";
-  replay(shell, "pa-shell-in", 360);
+  if (!visible) replay(shell, "pa-shell-in", 360);
   pushBackState();
   setTimeout(flushAsks, 0);
 }
@@ -847,7 +858,7 @@ async function close({ fromBack = false } = {}) {
     shell.classList.add("pa-shell-out");
     rootEl2.classList.add("pa-closing");
     await new Promise((r) => setTimeout(r, 160));
-    if (!shell.classList.contains("pa-shell-out")) return; // 淡出途中又被打开了
+    if (!rootEl2?.contains(shell) || !shell.classList.contains("pa-shell-out")) return; // 淡出途中又被打开了
   }
   shell.classList.remove("pa-shell-out");
   rootEl2.classList.remove("pa-closing");
@@ -1019,7 +1030,18 @@ function addSettingsEntry() {
   </div>`);
   // 维护模块的卡片自己处理点击（data-c），和这里的 data-a 分开
   const card = mountCompatCard(box.querySelector(".pa-set-maint"), { openHealth: () => open("health") });
-  box.querySelector(".inline-drawer-toggle")?.addEventListener("click", () => setTimeout(() => { syncSettingsCardTheme(box); card.refresh(); }, 0));
+  let refreshTimer;
+  const toggle = box.querySelector(".inline-drawer-toggle");
+  const refreshCard = () => {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => { syncSettingsCardTheme(box); card.refresh(); }, 0);
+  };
+  toggle?.addEventListener("click", refreshCard);
+  cleanups.push(() => {
+    clearTimeout(refreshTimer);
+    toggle?.removeEventListener("click", refreshCard);
+    card.destroy();
+  });
   const status = box.querySelector(".pa-set-status");
   const say = (html, cls = "") => {
     status.hidden = false;
@@ -1402,18 +1424,25 @@ function bindEvents() {
     if (presetRegexRefreshName && e?.apiId === "openai" && e?.name === presetRegexRefreshName) return;
     try { notePresetUse(currentPresetName()); } catch {}
     dropClean();
-    // 整页重画（含预设下拉框里的「使用中」标记）
-    if (rootEl2 && !rootEl2.hidden) show(current);
+    if (!rootEl2 || rootEl2.hidden) return;
+    // 预设通知不改变当前页，整理页只刷新预设选择、列表和保存状态。
+    if (current === "organize") {
+      pages.organize?.render?.();
+      updateSavebar();
+    } else show(current);
   });
   on(et2.CHAT_CHANGED, () => {
     onChatChanged();
     // 2.12.0 换了聊天（可能换了角色）：世界书、正则页跟着正在聊天的角色
     if (rootEl2 && !rootEl2.hidden && (current === "books" || current === "rx" || current === "reply")) pages[current]?.onChat?.();
   });
+  let worldFrame, streamTimer;
+  cleanups.push(() => { cancelAnimationFrame(worldFrame); clearTimeout(streamTimer); });
   const worldChanged = name => {
     invalidateSchemeWorldEntries(typeof name === "string" && name ? name : undefined);
-    requestAnimationFrame(() => {
-      if (rootEl2 && !rootEl2.hidden && current === "schemes") pages.schemes?.render();
+    cancelAnimationFrame(worldFrame);
+    worldFrame = requestAnimationFrame(() => {
+      if (rootEl2 && !rootEl2.hidden && current === "schemes") pages.schemes?.render?.();
     });
   };
   on(et2.WORLDINFO_UPDATED, worldChanged);
@@ -1427,7 +1456,8 @@ function bindEvents() {
   on(et2.OAI_PRESET_CHANGED_AFTER, () => {
     modelSyncHold = Date.now() + 2e3;
     // 2.11.7 酒馆读入预设里存的流式开关之后，按「预设 + 站点」记下的值改回；方案切换连接时在 applyConnection 末尾再套用一次
-    setTimeout(() => { try { applyStreamRule(); } catch {} }, 0);
+    clearTimeout(streamTimer);
+    streamTimer = setTimeout(() => { try { applyStreamRule(); } catch {} }, 0);
   });
   on(et2.CHATCOMPLETION_MODEL_CHANGED, () => { if (followLiveModel() && rootEl2 && !rootEl2.hidden && (current === "conn" || current === "schemes")) show(current); });
   bindReplyGuard(on, et2);
@@ -1460,6 +1490,8 @@ async function start(generation) {
   const hiddenCheckpoint = () => { if (document.hidden) { checkpointAll(); flushPresetNotice(); } };
   document.addEventListener("visibilitychange", hiddenCheckpoint);
   cleanups.push(() => { checkpointAll(); flushPresetNotice(); window.removeEventListener("pagehide", checkpointAll); document.removeEventListener("visibilitychange", hiddenCheckpoint); for(const t of autoTimers.values()) clearTimeout(t); });
+  document.addEventListener("click", onTipClick);
+  cleanups.push(() => document.removeEventListener("click", onTipClick));
   window.addEventListener("popstate", onPopState);
   document.addEventListener("keydown", onRootKey);
   cleanups.push(() => { window.removeEventListener("popstate", onPopState); document.removeEventListener("keydown", onRootKey); });
@@ -1490,6 +1522,7 @@ async function start(generation) {
     version: VERSION,
     kind: BUILD_KIND,
     open,
+    flushPendingList,
     jank: jankSummary,
     destroy() {
       if (globalThis.__presetAtelier !== this) return;
@@ -1503,7 +1536,13 @@ async function start(generation) {
         }
       });
       document.documentElement.classList.remove("pa-open");
+      for (const p of new Set(Object.values(pages))) {
+        try { p?.destroy?.(); } catch (err) { console.warn("[焦香鸡翅] 页面清理失败", err); }
+      }
+      for (const box of pendingLists.keys()) cancelPendingList(box);
       pages = {};
+      planApi = null;
+      disposeRoot();
       document.getElementById("pa-root")?.remove();
       document.getElementById("pa-style")?.remove();
       document.getElementById("pa-menu-entry")?.remove();

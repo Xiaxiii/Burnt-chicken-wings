@@ -57,6 +57,8 @@ function isCotEntry(draft, id, manual = draft.cotManual || {}, preparedRegion = 
 function exposedTags(content) {
   const tags = /* @__PURE__ */ new Set();
   const text = String(content || "");
+  // 没有标签、标题或方括号时，提取正文也不会产生可匹配的标签。
+  if (!/[<#\[]/.test(text)) return tags;
   const shape = detectShape(text);
   const body = shape.body || text;
   const ot = outerTag(body);
@@ -218,7 +220,9 @@ function analyzeIndexed(draft, manual) {
     return tagCache.get(id);
   };
   const cotTexts = new Map(cotIds.map((c2) => [c2, cotPlainText(draft.prompt(c2)?.content)]));
+  const hasCjk = [...cotTexts.values()].some(text => CJK.test(text));
   const findMention = (id, targets = cotIds) => {
+    if (!targets.length) return null;
     const tags = [...tagsOf(id)].filter((t) => !IGNORE_TAGS.has(t));
     for (const c2 of targets) {
       if (c2 === id) continue;
@@ -226,6 +230,7 @@ function analyzeIndexed(draft, manual) {
       if (hit) return { cot: c2, via: hit };
     }
     // 中文：思维链原文里直接写到了这条的标签 / [标题] / 名字
+    if (!hasCjk) return null;
     const hs = entryHandles(draft.prompt(id)).filter((h) => h.cjk);
     if (hs.length) {
       for (const c2 of targets) {
@@ -309,24 +314,25 @@ function analyzeIndexed(draft, manual) {
     } else coverage.set(id, auto);
   }
   const allReaders = /* @__PURE__ */ new Map();
-  for (const id of order) {
-    if (activeSet.has(id)) continue;
-    for (const m of listVarMacros(draft.prompt(id)?.content || "")) {
-      if (m.op !== "get" || !m.name) continue;
-      const key = (m.scope === "global" ? "全局:" : "") + m.name;
-      if (!allReaders.has(key)) allReaders.set(key, /* @__PURE__ */ new Set());
-      allReaders.get(key).add(id);
-    }
-  }
-  // 名字只差大小写或空格的变量：酒馆变量名区分大小写，{{setvar::NSFWcot}} 和 {{getvar::NSFWCoT}} 是两个变量
+  // 复用上面已解析的开启条目，未开启的只扫一次。按原顺序收集近似名称。
   const normName = (key) => key.toLowerCase().replace(/\s+/g, "");
-  const readNames = /* @__PURE__ */ new Map();
+  const readNames = new Map();
   for (const id of order) {
-    for (const m of listVarMacros(draft.prompt(id)?.content || "")) {
-      if (m.op !== "get" || !m.name) continue;
-      const key = (m.scope === "global" ? "全局:" : "") + m.name;
-      if (!readNames.has(normName(key))) readNames.set(normName(key), new Set());
-      readNames.get(normName(key)).add(key);
+    let keys = readsOf.get(id);
+    if (!keys) {
+      keys = new Set();
+      for (const m of listVarMacros(draft.prompt(id)?.content || "")) {
+        if (m.op !== "get" || !m.name) continue;
+        const key = (m.scope === "global" ? "全局:" : "") + m.name;
+        keys.add(key);
+        if (!allReaders.has(key)) allReaders.set(key, new Set());
+        allReaders.get(key).add(id);
+      }
+    }
+    for (const key of keys) {
+      const norm = normName(key);
+      if (!readNames.has(norm)) readNames.set(norm, new Set());
+      readNames.get(norm).add(key);
     }
   }
   const similarOf = (name) => [...readNames.get(normName(name)) || []].filter((k) => k !== name);

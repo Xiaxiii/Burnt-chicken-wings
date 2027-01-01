@@ -302,7 +302,6 @@ function mountCleanup(sec) {
     if (st.top === "trash" && sec.isConnected) mountTrashSub();
   };
   window.addEventListener("pa-trash-changed", onTrashEvent);
-  if (typeof cleanups !== "undefined") cleanups.push(() => window.removeEventListener("pa-trash-changed", onTrashEvent));
 
   function readQuickMetrics() {
     try {
@@ -493,7 +492,7 @@ function mountCleanup(sec) {
   }
 
   async function scanPresetsAsync() {
-    if (st.busy) return;
+    if (st.busy || !sec.isConnected) return;
     const names = listPresets();
     const { presets } = pm().getPresetList();
     const cur = currentPresetName();
@@ -519,6 +518,7 @@ function mountCleanup(sec) {
       list.push({ name: n, data, ...sum });
       if (performance.now() - slice > 20) {
         await new Promise((r) => setTimeout(r, 0));
+        if (!sec.isConnected) return;
         slice = performance.now();
       }
     }
@@ -844,5 +844,5 @@ function mountCleanup(sec) {
     activateTop("overview");
   }
 
-  return { render, showKind };
+  return { render, showKind, destroy: () => window.removeEventListener("pa-trash-changed", onTrashEvent) };
 }

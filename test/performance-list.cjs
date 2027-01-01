@@ -16,7 +16,7 @@ function load(ref = null) {
     const metrics = { regions: 0, shapes: 0, promptFinds: 0, promptFindSteps: 0 };
     cotRegion = function(...args) { metrics.regions++; return measuredRegion(...args); };
     detectShape = function(...args) { metrics.shapes++; return measuredShape(...args); };
-    return { Draft, renderList, metrics };
+    return { Draft, renderList, renderListRow: typeof renderListRow === "function" ? renderListRow : null, metrics };
   `)();
 }
 function measure(core, preset, options) {
@@ -43,6 +43,11 @@ for (const [name, collapsed] of [['expanded', new Set()], ['collapsed', folded]]
   const before = baseline ? measure(baseline, p, options) : null, after = measure(current, p, options);
   results[name] = { ...(before ? { before: { ms: before.ms, regions: before.regions, promptFindSteps: before.promptFindSteps, rows: before.ids.length } } : {}), after: { ms: after.ms, regions: after.regions, promptFindSteps: after.promptFindSteps, rows: after.ids.length } };
   assert.ok(after.regions <= 2, `${name}: 一次列表渲染只准备一次完整思维链区段`);
+  assert.equal(after.shapes, after.ids.length, `${name}: 每个可见条目只分析一次写法`);
+  if (name === 'expanded') {
+    const row = after.d.withReadIndex(() => current.renderListRow(after.d, 'perf-0', options));
+    assert.ok(after.html.includes(row), '局部刷新与整表共用同一行 HTML');
+  }
   assert.equal(after.promptFindSteps, 0, `${name}: 批次只读索引避免每行线性查找提示词`);
   assert.equal(after.ids.length, name === 'expanded' ? 1200 : 0);
   if (name === 'expanded') assert.deepEqual(after.ids, before ? before.ids : p.prompts.map(x => x.identifier), '展开列表保持所有条目原顺序');
@@ -57,6 +62,7 @@ assert.deepEqual(bodyHidden.ids, []);
 assert.match(bodyHidden.html, /正文里还有 1 条/);
 const bodyShown = measure(current, p, { mode: 'organize', collapsed: folded, query: 'body-only-needle', searchBody: true });
 assert.deepEqual(bodyShown.ids, ['perf-37']);
+assert.equal(bodyShown.shapes, 1200, '搜索标签和绘制命中行复用写法');
 assert.match(bodyShown.html, /pa-hitline/);
 const selected = new Set(p.prompts.slice(0, 100).map(x => x.identifier));
 const groupSelected = measure(current, p, { mode: 'organize', collapsed: folded, selected });

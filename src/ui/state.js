@@ -267,7 +267,8 @@ function attachCotManual(d) {
 function getDraft(name, { fresh = false } = {}) {
   let d = drafts.get(name);
   if (!d || fresh && !d.dirty) {
-    const live = readPreset(name);
+    // Draft 构造时已深拷贝整个预设，读原始签名无需再复制一次。
+    const live = presetView(name);
     d = new Draft(name, live);
     d.savedSig = presetSig(live);
     if (!drafts.has(name)) {
@@ -366,6 +367,7 @@ async function saveDraft(name, reason = "保存") {
   if (saveJobs.has(name)) { await saveJobs.get(name); return saveDraft(name, reason); }
   const d = drafts.get(name);
   if (!d?.dirty) return;
+  flushPendingList();
   const task = (async () => {
     while (d.dirty && drafts.get(name) === d) {
       // 写之前核对：酒馆里的预设和上次读到/存进去的是否一样。不一样说明别处改过，不能直接盖

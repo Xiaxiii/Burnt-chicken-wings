@@ -426,7 +426,7 @@ function replyForm(name, { onSaved } = {}) {
   // 有没有改过设置（粘贴框不算）
   const raw = () => JSON.stringify([...body.querySelectorAll("input[data-r], textarea[data-r]:not([data-r=sample])")].map((i) => i.type === "checkbox" ? i.checked : i.value));
   const initialRaw = raw();
-  return { body, read, showError, refreshTarget: () => { paintTarget(); paintLast(); }, dirty: () => raw() !== initialRaw, abort: () => reviewCancel?.abort() };
+  return { body, read, showError, refreshTarget: () => { paintTarget(); paintLast(); }, dirty: () => raw() !== initialRaw, abort: () => { clearTimeout(stampTimer); reviewCancel?.abort(); } };
 }
 function saveReplyConfig(name, value, cardKey = null) {
   const prev = settings().replyGuard?.[name] || {};

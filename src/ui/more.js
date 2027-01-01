@@ -8,7 +8,7 @@ function mountPlan(schemesPage, connPage) {
   const sc = mountSchemes(schemesPage.querySelector(".pa-plan-schemes"), { after: () => api.render() });
   return {
     schemes: { render: (_k, fresh) => sc.render(fresh), destroy: sc.destroy },
-    conn: { render: () => api.render() },
+    conn: api,
     opts: () => api.render()
   };
 }

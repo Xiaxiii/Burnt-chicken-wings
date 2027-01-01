@@ -1066,13 +1066,20 @@ function mountBooks(page) {
   });
   // 2.12.22 窗口变窄：没改动就收起编辑栏；有未保存的修改时编辑栏盖住世界书区域继续显示（样式见 .pa-bk.pa-edit-open），不藏起来。
   // 页面卸下后摘掉监听，反复进出世界书页不会越挂越多
+  let offMq;
   if (typeof matchMedia === "function") {
     const mq = matchMedia("(min-width: 1000px)");
     const onMq = (m) => {
-      if (!page.isConnected) return mq.removeEventListener?.("change", onMq);
+      if (!page.isConnected) return offMq?.();
       if (!m.matches && !paneDirty()) closePane();
     };
-    mq.addEventListener?.("change", onMq);
+    if (mq.addEventListener && mq.removeEventListener) {
+      mq.addEventListener("change", onMq);
+      offMq = () => mq.removeEventListener("change", onMq);
+    } else {
+      mq.addListener?.(onMq);
+      offMq = () => mq.removeListener?.(onMq);
+    }
   }
   async function editEntry(uid) {
     const n = st.open;
@@ -1243,7 +1250,7 @@ function mountBooks(page) {
     if (st.open) paintEntries();
   };
   // 数字陆续数出来时：列表和详情都只原地改数字，不再整页重画列表（避免 iOS 屏闪）
-  tkSubscribe(() => {
+  const offTk = tkSubscribe(() => {
     if (!draftViewVisible(page)) return;
     patchRowMeta();
     if (!st.open || !st.entries) return;
@@ -1257,6 +1264,7 @@ function mountBooks(page) {
     if (sum && !st.equery.trim()) sum.innerHTML = entriesSum();
   });
   return {
+    destroy() { offMq?.(); offTk(); },
     tkRepaint,
     // 2.12.16 页头的备份按钮：打开着的书
     openWorldbook: () => st.open,

@@ -716,11 +716,23 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
   let pendingSwap = false;
   // 测试、拉取进行中（三态图标：闪电 / 转圈 / 勾）
   let liveBusy = "", liveFlash = "";
-  const flash = (what) => { liveFlash = what; setTimeout(() => { if (liveFlash === what) { liveFlash = ""; setIco(liveBox.querySelector(what === "test" ? ".pa-live-test" : ".pa-live-fetch"), "idle"); } }, 1200); };
+  let flashTimer, switchTimer, testController, testTimer;
+  let disposed = false;
+  const flash = (what) => {
+    if (disposed) return;
+    liveFlash = what;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      if (liveFlash !== what) return;
+      liveFlash = "";
+      setIco(liveBox.querySelector(what === "test" ? ".pa-live-test" : ".pa-live-fetch"), "idle");
+    }, 1200);
+  };
   // 一键查余额：钱包圆钮横向舒展露出进度（1/N …），查完叠化成 ✓ 停 950ms 后收回
   const wallet = { st: "idle", total: 0, timer: 0 };
   let busySites = new Set();
   function render() {
+    if (disposed) return;
     renderLive();
     renderSites();
     renderOpts();
@@ -1230,8 +1242,12 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
         const note = w.querySelector("[data-f=note]");
         const fitNote = () => { note.style.height = "auto"; note.style.height = note.scrollHeight + 2 + "px"; };
         note.addEventListener("input", fitNote);
-        requestAnimationFrame(fitNote);
-        setTimeout(fitNote, 350);
+        const fitFrame = requestAnimationFrame(fitNote);
+        const fitTimer = setTimeout(fitNote, 350);
+        w.addEventListener("pa-closed", () => {
+          cancelAnimationFrame(fitFrame);
+          clearTimeout(fitTimer);
+        }, { once: true });
         w.querySelector("[data-f=modelbtn]").addEventListener("click", async () => {
           syncTyped();
           const view = viewSite();
@@ -1702,7 +1718,6 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       render();
     }
   };
-  cleanups.push(() => { offBalance(); cancelBalProgress(); clearTimeout(wallet.timer); });
   for (const box of new Set([liveBox, sitesBox, optsBox])) box.addEventListener("change", onChange);
   const onClick = async (e) => {
     const a = e.target.closest("[data-a]")?.dataset.a;
@@ -1738,8 +1753,9 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
   };
   // 2.9.1 换站点后按新连接查一次余额（开着「每轮自动」时），余额一栏不停留在上一个站点的状态
   const balAfterSwitch = () => {
-    if (!balShown() || !settings().balanceAuto || !liveConnection().online) return;
-    setTimeout(() => balanceQuery({ quiet: true }), 300);
+    if (disposed || !balShown() || !settings().balanceAuto || !liveConnection().online) return;
+    clearTimeout(switchTimer);
+    switchTimer = setTimeout(() => balanceQuery({ quiet: true }), 300);
   };
   // 2.5.0 用多密钥站点的某个分组连接：换成这个分组的密钥和它上次用的模型
   async function connectKey(target, keyId, btn = null) {
@@ -1786,8 +1802,8 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     const k = siteMulti(active) && sameModelEndpoint(active, live) ? siteKey(active) : null;
     liveBusy = "test";
     renderLive();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 60e3);
+    const controller = testController = new AbortController();
+    const timer = testTimer = setTimeout(() => controller.abort(), 60e3);
     try {
       const payload = await svc.presetToGeneratePayload({}, {}, { model, messages: [{ role: "user", content: "Hi" }], stream: false, max_tokens: 300, n: 1 });
       // 自己发请求（和酒馆发聊天用同一个接口），才拿得到站点返回的状态码
@@ -2048,7 +2064,7 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
       wallet.total = balTargets().length;
       wallet.st = "busy";
       const r = await balQueryAll();
-      if (!r || r.aborted) {
+      if (disposed || !r || r.aborted) {
         if (!BAL.all) wallet.st = "idle";
         return;
       }
@@ -2166,8 +2182,16 @@ function mountApi(liveBox, sitesBox, optsBox = sitesBox) {
     if (!BAL.busy) return render();
     renderLive();
   });
-  cleanups.push(() => { offBalance(); cancelBalProgress(); clearTimeout(wallet.timer); });
   for (const box of new Set([liveBox, sitesBox, optsBox])) box.addEventListener("click", onClick);
   for (const box of new Set([sitesBox, optsBox])) box.addEventListener("keydown", onKey);
-  return { render };
+  return { render, destroy() {
+    disposed = true;
+    offBalance();
+    cancelBalProgress();
+    clearTimeout(wallet.timer);
+    clearTimeout(flashTimer);
+    clearTimeout(switchTimer);
+    clearTimeout(testTimer);
+    testController?.abort();
+  } };
 }

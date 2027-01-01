@@ -234,9 +234,9 @@ function dragSort(container, { grip, row, onDrop }) {
       rows.forEach((r) => { r.style.transform = ""; });
       if (ev.type === "pointerup" && to !== from) onDrop(from, to, { keyboard: false });
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
+    panelListen(window, "pointermove", move);
+    panelListen(window, "pointerup", end);
+    panelListen(window, "pointercancel", end);
   });
 }
 // 数组里把第 from 项移到第 to 项
@@ -291,31 +291,29 @@ const onTipBtn = (e) => {
 // 2.12.20 输入方式：按 Tab、方向键时给面板记 data-kbd，按下鼠标、手指时去掉；输入框的粗外圈只在键盘导航时出现
 // 挂到 window/document 的手势随面板销毁，避免脚本重载后旧实例继续响应。
 let panelEvents = new AbortController();
-function panelListen(target, event, fn, capture = false) {
-  target.addEventListener(event, fn, { capture, signal: panelEvents.signal });
+function panelListen(target, event, fn, options = false) {
+  const opts = typeof options === "boolean" ? { capture: options } : options;
+  target.addEventListener(event, fn, { ...opts, signal: panelEvents.signal });
 }
 const panelObservers = new Set();
-var kbdWatch = false;
-function watchKbd() {
-  if (kbdWatch || typeof document === "undefined") return;
-  kbdWatch = true;
-  document.addEventListener("keydown", (e) => { if (/^(Tab|Arrow|Home|End|PageUp|PageDown)/.test(e.key)) rootEl?.setAttribute("data-kbd", ""); }, true);
-  document.addEventListener("pointerdown", () => rootEl?.removeAttribute("data-kbd"), true);
+function disposeRoot() {
+  panelEvents.abort();
+  for (const stop of panelObservers) stop();
+  panelObservers.clear();
+  lastTap = null;
+  rootEl = null;
+  panelEvents = new AbortController();
 }
 function setRoot(el2) {
+  disposeRoot();
   rootEl = el2;
   if (!el2) return;
-  cleanups.push(() => {
-    panelEvents.abort();
-    panelEvents = new AbortController();
-    for (const stop of panelObservers) stop();
-    panelObservers.clear();
-    rootEl = null;
-  });
-  watchKbd();
-  el2?.addEventListener("click", noteTap, true);
-  el2?.addEventListener("click", onTipBtn);
-  if (el2) { watchSegs(el2); initDelMorph(el2); }
+  panelListen(document, "keydown", (e) => { if (/^(Tab|Arrow|Home|End|PageUp|PageDown)/.test(e.key)) rootEl?.setAttribute("data-kbd", ""); }, true);
+  panelListen(document, "pointerdown", () => rootEl?.removeAttribute("data-kbd"), true);
+  panelListen(el2, "click", noteTap, true);
+  panelListen(el2, "click", onTipBtn);
+  watchSegs(el2);
+  initDelMorph(el2);
 }
 function el(html) {
   const t = document.createElement("template");
@@ -396,6 +394,10 @@ function sheet(opt) {
     };
     // 2.12.16 选中列表项后直接关窗：不模拟点 ✕（会触发 guardDirty 询问、被记成最近点的按钮）
     wrap._close = done;
+    // 禁用面板时也走关闭流程，释放弹窗的草稿订阅及 AI 请求。
+    const closeSheet = () => done(false);
+    panelObservers.add(closeSheet);
+    wrap.addEventListener("pa-closed", () => panelObservers.delete(closeSheet), { once: true });
     for (const a of opt.actions || [{ label: "确定", kind: "primary", value: true }]) {
       const hmode = a.holdDelete ? (a.holdDelete === "hard" ? "hard" : "soft") : "";
       const b = el(`<button class="pa-btn ${a.kind ? "pa-btn-" + a.kind : ""}${hmode ? ` pa-hdel${hmode === "hard" ? " pa-hdel-hard" : ""}` : ""}"${hmode ? ` data-hdel="${hmode}"${a.holdLabel ? ` data-hdel-label="${esc(a.holdLabel)}"` : ""}` : ""}>${esc(a.label)}</button>`);
@@ -488,7 +490,7 @@ function sheet(opt) {
         }
       }
     };
-    document.addEventListener("keydown", onKey, true);
+    panelListen(document, "keydown", onKey, true);
     const back = document.activeElement;
     const restoreFocus = () => { try { if (back?.isConnected) back.focus({ preventScroll: true }); } catch {} };
     wrap.addEventListener("pa-closed", restoreFocus);
@@ -625,9 +627,9 @@ function sheet(opt) {
             if (lastDy > 48 || vy > 0.35) setExpanded(false);
           }
         };
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", end);
-        window.addEventListener("pointercancel", end);
+        panelListen(window, "pointermove", move);
+        panelListen(window, "pointerup", end);
+        panelListen(window, "pointercancel", end);
       };
       grab?.addEventListener("pointerdown", onHandleDown);
       head?.addEventListener("pointerdown", onHandleDown);
@@ -734,10 +736,11 @@ function inlineEdit(target, value, { placeholder = "", selectAll = true, wrap = 
     input.addEventListener("blur", () => finish(input.value.trim()));
     for (const t of ["click", "pointerdown"]) input.addEventListener(t, (e) => e.stopPropagation());
     setTimeout(() => {
+      if (!input.isConnected) return;
       if (!softFocus(input)) {
         // 触屏没聚焦就不会有 blur：点到框外面时按「没改」收起
         offTap = (e) => { if (!target.contains(e.target) && document.activeElement !== input) finish(null); };
-        document.addEventListener("pointerdown", offTap, true);
+        panelListen(document, "pointerdown", offTap, true);
         return;
       }
       if (selectAll) input.select();
@@ -1573,14 +1576,14 @@ function tip(inner, label = "说明", { caret = false } = {}) {
   return `<button type="button" class="pa-tip${caret ? " pa-tip-more" : ""}${label ? "" : " pa-tip-ico"}" data-tip aria-expanded="false"${label ? "" : ' aria-label="说明"'}>${face}</button><div class="pa-tip-body" hidden>${inner}</div>`;
 }
 // 2.24.3 所有 <details>（含 .pa-breathe）统一交由 initDelMorph 的单一 WAAPI 引擎展开/收起，避免双监听重复触发与重播帧
-if (typeof document !== "undefined") document.addEventListener("click", (e) => {
+function onTipClick(e) {
   const b = e.target.closest?.(".pa-tip[data-tip]");
   const body = b?.nextElementSibling;
   if (!body?.classList.contains("pa-tip-body")) return;
   const on = accClosed(body);
   accHidden(body, on);
   b.setAttribute("aria-expanded", String(on));
-});
+}
 
 // ---------- 2.12.19 呼吸微交互：展开收起、原地补丁、三态图标、分段滑块 ----------
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1953,9 +1956,9 @@ function segDown(e) {
     if (ev.type === "pointerup" && !segOn(pick)) pick.click();
     placeSegInk(seg);
   };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
-  window.addEventListener("pointercancel", up);
+  panelListen(window, "pointermove", move);
+  panelListen(window, "pointerup", up);
+  panelListen(window, "pointercancel", up);
 }
 function watchSegs(root) {
   if (typeof MutationObserver !== "function" || typeof requestAnimationFrame !== "function") return;
@@ -1963,8 +1966,8 @@ function watchSegs(root) {
   const seen = new WeakSet();
   let raf = 0;
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver((es) => { for (const e of es) dirty.add(e.target.classList.contains("pa-seg") ? e.target : e.target.parentElement); flush(); }) : null;
-  root.addEventListener("keydown", segKey);
-  root.addEventListener("pointerdown", segDown);
+  panelListen(root, "keydown", segKey);
+  panelListen(root, "pointerdown", segDown);
   const flush = () => {
     if (raf) return;
     raf = requestAnimationFrame(() => {
@@ -1994,9 +1997,15 @@ function watchSegs(root) {
     }
     if (dirty.size) flush();
   });
+  panelObservers.add(() => {
+    mo.disconnect();
+    ro?.disconnect();
+    cancelAnimationFrame(raf);
+    dirty.clear();
+  });
   mo.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "aria-pressed", "aria-selected", "aria-checked", "data-seg-radio"] });
   // 弹窗或容器入场动效结束后复核一次滑块位置，杜绝任何过渡期间的偏移残留
-  root.addEventListener("animationend", (e) => {
+  panelListen(root, "animationend", (e) => {
     const t = e.target;
     if (!t || t.nodeType !== 1) return;
     if (t.classList.contains("pa-seg")) dirty.add(t);
@@ -2045,7 +2054,7 @@ function initDelMorph(root) {
     }
     return Math.max(0, sumH);
   };
-  root.addEventListener("click", (ev) => {
+  panelListen(root, "click", (ev) => {
     const sum = ev.target.closest?.("summary");
     if (!sum || ev.target.closest?.("button, a, input, select, label")) return;
     const det = sum.parentElement;
@@ -2129,7 +2138,7 @@ function initDelMorph(root) {
   const releaseTap = () => { openingTap = null; };
   panelListen(window, "pointerdown", releaseTap, true);
   panelListen(window, "keydown", releaseTap, true);
-  root.addEventListener("pointerdown", (ev) => {
+  panelListen(root, "pointerdown", (ev) => {
     const sel = ev.target.closest?.("select.pa-select");
     if (!sel || sel.disabled || sel.multiple || selOpenLock || ev.button > 0) return;
     // 不弹系统自带的下拉
@@ -2208,8 +2217,8 @@ function initDelMorph(root) {
   let queued = 0;
   const scan = () => { queued = 0; root.querySelectorAll('[data-r="delmany"], [data-b="delmany"], [data-np="delmany"]').forEach(sync); };
   scan();
-  new MutationObserver(() => { if (!queued) queued = requestAnimationFrame(scan); })
-    .observe(root, { subtree: true, attributes: true, attributeFilter: ["aria-pressed", "disabled"] });
+  const observer = new MutationObserver(() => { if (!queued) queued = requestAnimationFrame(scan); });
+  observer.observe(root, { subtree: true, attributes: true, attributeFilter: ["aria-pressed", "disabled"] });
   let holdTimer = 0, holdOk = null, holdHost = null, holdDone = false, holdStart = 0, drawerQuickBypass = false;
   const stopHold = (showHint = false) => {
     if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
@@ -2218,7 +2227,7 @@ function initDelMorph(root) {
     if (showHint && !holdDone) toast("长按 ✓ 确认删除；轻点可关闭删除模式");
     holdHost = null;
   };
-  root.addEventListener("pointerdown", (e) => {
+  panelListen(root, "pointerdown", (e) => {
     const drawer = e.target.closest?.(".pa-rdb-drawer");
     if (!drawer) return;
     const host = drawer.closest(".pa-rdb-host");
@@ -2253,7 +2262,7 @@ function initDelMorph(root) {
     if (sHoldBtn) { sHoldBtn.classList.remove("is-holding"); sHoldBtn = null; }
     if (hint) toast("长按垃圾桶删除站点");
   };
-  root.addEventListener("pointerdown", (ev) => {
+  panelListen(root, "pointerdown", (ev) => {
     const b = ev.target.closest?.(".pa-hold-del, .pa-hold-del-batch");
     if (!b || b.disabled) return;
     ev.preventDefault();
@@ -2275,7 +2284,7 @@ function initDelMorph(root) {
     }, 1560);
   }, true);
   ["pointerup", "pointercancel"].forEach((ev) => {
-    window.addEventListener(ev, () => {
+    panelListen(window, ev, () => {
       if (holdTimer) {
         const heldMs = Date.now() - holdStart;
         const target = holdHost;
@@ -2300,7 +2309,7 @@ function initDelMorph(root) {
       if (holdDone) setTimeout(() => { holdDone = false; }, 350);
     }, true);
   });
-  root.addEventListener("click", (e) => {
+  panelListen(root, "click", (e) => {
     if (drawerQuickBypass) return;
     const host = e.target.closest?.(".pa-rdb-host");
     if (!host) return;
@@ -2344,6 +2353,14 @@ function initDelMorph(root) {
       toast(btn.dataset.hdelHint || spec.tapHint);
     }
   };
+  panelObservers.add(() => {
+    observer.disconnect();
+    cancelAnimationFrame(queued);
+    stopHold();
+    stopSHold(false);
+    cancelHdel(false);
+    delete root._delMorph;
+  });
   const startHdel = (btn, x, y, pointerId = null) => {
     if (!btn || btn.disabled) return;
     cancelHdel(false);
@@ -2380,13 +2397,13 @@ function initDelMorph(root) {
     }, spec.ms);
   };
   const isHoldTarget = (t) => t?.closest?.("[data-hdel], .pa-hdel, .pa-hold-del, .pa-hold-del-batch, .pa-rdb-drawer, .pa-rdb-host, .pa-delpill, .pa-selbar, .pa-movebar, .pa-createpill");
-  root.addEventListener("contextmenu", (e) => {
+  panelListen(root, "contextmenu", (e) => {
     if (hdelBtn || holdTimer || sHoldT || isHoldTarget(e.target)) {
       e.preventDefault();
       e.stopPropagation();
     }
   }, true);
-  root.addEventListener("selectstart", (e) => {
+  panelListen(root, "selectstart", (e) => {
     if (hdelBtn || holdTimer || sHoldT) {
       e.preventDefault();
       return;
@@ -2396,7 +2413,7 @@ function initDelMorph(root) {
       e.preventDefault();
     }
   }, true);
-  root.addEventListener("pointerdown", (e) => {
+  panelListen(root, "pointerdown", (e) => {
     if (e.button > 0) return;
     const btn = e.target.closest?.("[data-hdel]");
     if (!btn || btn.disabled) return;
@@ -2404,7 +2421,7 @@ function initDelMorph(root) {
     try { window.getSelection?.()?.removeAllRanges?.(); } catch {}
     startHdel(btn, e.clientX, e.clientY, e.pointerId);
   }, true);
-  root.addEventListener("touchstart", (e) => {
+  panelListen(root, "touchstart", (e) => {
     const btn = e.target.closest?.("[data-hdel], .pa-hold-del, .pa-hold-del-batch, .pa-rdb-drawer");
     if (!btn || btn.disabled) return;
     if (e.cancelable) e.preventDefault();
@@ -2413,7 +2430,7 @@ function initDelMorph(root) {
       if (t) startHdel(btn, t.clientX, t.clientY, null);
     }
   }, { capture: true, passive: false });
-  window.addEventListener("pointermove", (e) => {
+  panelListen(window, "pointermove", (e) => {
     if (!hdelBtn) return;
     const dist = Math.hypot(e.clientX - hdelX, e.clientY - hdelY);
     const tol = e.pointerType === "mouse" ? 14 : 28;
@@ -2427,21 +2444,21 @@ function initDelMorph(root) {
       }
     }
   }, true);
-  window.addEventListener("pointerup", () => { if (hdelBtn) cancelHdel(true); }, true);
-  window.addEventListener("pointercancel", () => { if (hdelBtn) cancelHdel(false); }, true);
-  window.addEventListener("touchend", () => { if (hdelBtn) cancelHdel(true); }, true);
-  window.addEventListener("touchcancel", () => { if (hdelBtn) cancelHdel(false); }, true);
-  root.addEventListener("keydown", (e) => {
+  panelListen(window, "pointerup", () => { if (hdelBtn) cancelHdel(true); }, true);
+  panelListen(window, "pointercancel", () => { if (hdelBtn) cancelHdel(false); }, true);
+  panelListen(window, "touchend", () => { if (hdelBtn) cancelHdel(true); }, true);
+  panelListen(window, "touchcancel", () => { if (hdelBtn) cancelHdel(false); }, true);
+  panelListen(root, "keydown", (e) => {
     if (e.repeat || (e.key !== "Enter" && e.key !== " ")) return;
     const btn = e.target?.closest?.("[data-hdel]");
     if (!btn || btn.disabled) return;
     e.preventDefault();
     startHdel(btn, 0, 0, null);
   }, true);
-  root.addEventListener("keyup", (e) => {
+  panelListen(root, "keyup", (e) => {
     if ((e.key === "Enter" || e.key === " ") && hdelBtn) cancelHdel(true);
   }, true);
-  root.addEventListener("click", (e) => {
+  panelListen(root, "click", (e) => {
     const btn = e.target.closest?.("[data-hdel]");
     if (!btn) return;
     if (hdelBypass === btn) return;

@@ -496,8 +496,8 @@ function bindFontSize(box) {
     if (!sl) return;
     sl.classList.add("is-dragging");
     const up = () => { sl.classList.remove("is-dragging"); window.removeEventListener("pointerup", up, true); window.removeEventListener("pointercancel", up, true); };
-    window.addEventListener("pointerup", up, true);
-    window.addEventListener("pointercancel", up, true);
+    panelListen(window, "pointerup", up, true);
+    panelListen(window, "pointercancel", up, true);
   }, true);
   box.addEventListener("input", (e) => {
     const r = e.target.closest('.pa-fs input[type="range"]');

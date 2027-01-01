@@ -8,6 +8,27 @@ const make = (rows, groups = [], memberships = {}) => new A.Draft('读取索引�
 let passed = 0;
 const test = (name, run) => { run(); passed++; console.log('✓', name); };
 
+test('连续编辑撤销还原完整大预设、分组状态、其他角色顺序与扩展字段', () => {
+  const d = new A.Draft('快照检查', require('./fixtures/performance.cjs')());
+  const state = () => structuredClone([d.preset, d.groups, [...d.loadedGroupIds], [...d._groupSnap]]);
+  const first = state();
+  d.snapshot('改正文');
+  d.prompt('perf-0').content = '修改后';
+  const second = state();
+  d.snapshot('改分组');
+  d.groups.groups[0].name = '新名称';
+  d.preset.temperature = 1;
+  d.preset.extensions.syntheticUnrelatedData.preserve.pop();
+  d.preset.prompt_order[1].order[0].enabled = true;
+  d.loadedGroupIds.clear();
+  d._groupSnap.set('perf-g0', { 'perf-0': false });
+  assert.equal(d.undo(), '改分组');
+  assert.deepEqual(state(), second);
+  assert.equal(d.undo(), '改正文');
+  assert.deepEqual(state(), first);
+  assert.equal(d.undo(), null);
+});
+
 test('只读索引保持首个重复编号、分组过滤和缺失条目的原有语义', () => {
   const d = make([['a', '首个', '正文'], ['a', '重复', '另一个正文']], [{ id: 'g', enabled: false }, { id: 'g', enabled: true }], { a: { groupId: 'g' } });
   d.order[1].enabled = false;

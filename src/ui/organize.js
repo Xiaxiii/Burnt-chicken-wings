@@ -18,8 +18,11 @@ function dupBannerHtml(d, dups) {
 // promptOnly：世界书条目只有名称和正文。返回填写的值，取消返回 null；由调用方决定写到哪里
 // 2.7.2 表单拆出来：手机用弹窗，宽屏整理页用右侧编辑栏
 function entryForm(p, { marker = false, promptOnly = false, hint = "", searchQuery = "" } = {}) {
-  const s = detectShape(p.content);
-  const info = s.shape === "wrap" || s.shape === "tagname" ? `${SHAPE_LABEL[s.shape]}「${s.varName}」` : SHAPE_LABEL[s.shape];
+  const shapeInfo = content => {
+    const s = detectShape(content);
+    return s.shape === "wrap" || s.shape === "tagname" ? `${SHAPE_LABEL[s.shape]}「${s.varName}」` : SHAPE_LABEL[s.shape];
+  };
+  const info = shapeInfo(p.content);
   const depthPos = p.injection_position === 1;
   const sq = String(searchQuery || "").trim();
   // 角色和位置各只有两三项。直接点选，保留原生单选的键盘操作和未保存检测。
@@ -121,8 +124,17 @@ function entryForm(p, { marker = false, promptOnly = false, hint = "", searchQue
     const picked = (k) => body.querySelector(`[data-f=${k}]:checked`)?.value;
     return { name: v("name"), content: v("content"), role: picked("role"), pos: picked("pos"), depth: v("depth"), order: v("order") };
   };
-  const initial = JSON.stringify(read());
-  return { body, read, dirty: () => JSON.stringify(read()) !== initial };
+  let initial = JSON.stringify(read());
+  function markSaved(prompt) {
+    if (ta && !promptOnly) {
+      body.querySelector("[data-f=depth]").value = prompt.injection_depth ?? 4;
+      body.querySelector("[data-f=order]").value = prompt.injection_order ?? 100;
+    }
+    const saved = read();
+    initial = JSON.stringify(saved);
+    if (ta) body.querySelector(".pa-edit-bar .pa-hint").textContent = "写法：" + shapeInfo(saved.content);
+  }
+  return { body, read, markSaved, dirty: () => JSON.stringify(read()) !== initial };
 }
 // 编辑条目弹窗（整理页、缝合页共用）。输入时不保存；点「保存」才写入，点「取消」或 ✕ 不改动
 // 2.12.17 onDelete：关窗前确认并删除，返回 true 才关窗（确认框点「取消」时窗口和内容都在）；
@@ -228,6 +240,7 @@ function mountOrganize(page) {
         </div>
         ${splitterHtml("拖动调整列表和编辑栏的宽度")}
         <aside class="pa-editpane" aria-label="编辑条目" hidden></aside>`;
+  let highlightTimer;
   const list = page.querySelector(".pa-list");
   const modeBtn = rootEl.querySelector(".pa-org-mode");
   const narrow = matchMedia("(max-width: 999px)");
@@ -294,6 +307,8 @@ function mountOrganize(page) {
     try {
       d = draft();
     } catch (e) {
+      cancelPendingList(list);
+      st.listSig = null;
       list.innerHTML = `<p class="pa-empty">${esc(e.message)}</p>`;
       return;
     }
@@ -301,7 +316,6 @@ function mountOrganize(page) {
     picker.set(d.name);
     for (const id of [...st.selected]) if (!d.order.some((o) => o.identifier === id)) st.selected.delete(id);
     const placing = !!st.mode;
-    const top = list.scrollTop;
     // 1.7.5 双层分组提示
     const dups = placing || st.query || settings().mirrorIgnore?.[d.name] ? [] : d.dupEntryGroups();
     const dupBanner = dups.length ? dupBannerHtml(d, dups) : "";
@@ -309,17 +323,21 @@ function mountOrganize(page) {
     const repairBanner = fragments.length ? `<div class="pa-card pa-group-repair"><p><b>检测到 ${fragments.length} 个分组被拆成多段</b></p><small>${esc(fragments.slice(0, 4).map((g) => `${g.name}（${g.parts} 段）`).join("、"))}${fragments.length > 4 ? " 等" : ""}。可以按已有归属收拢到各组首段，先预览再应用。</small><div class="pa-card-act"><button class="pa-btn pa-btn-s" data-repair-groups>归整分组</button></div></div>` : "";
     const tk = tkSync() && tkEach();
     // 2.12.15 切回这一页、草稿和显示条件都没变时不重建列表（大预设整列表重建要几十到上百毫秒，切页就卡一下）
-    const sig = JSON.stringify([draftId(d), d.rev, currentPresetName(), placing, st.mode, st.query, st.searchBody, [...st.selected], [...(st.collapsed || [])], [...st.highlight], tk, dupBanner.length, repairBanner.length, settings()]);
-    if (sig !== st.listSig || !list.firstElementChild) {
-      st.listSig = sig;
-      list.innerHTML = dupBanner + repairBanner + renderList(d, { mode: "organize", place: placing, inside: st.mode !== "newgroup", selected: (st.mode === "newgroup" || st.mode === "newentry") ? void 0 : st.selected, collapsed: st.collapsed, query: st.query, searchBody: st.searchBody, highlight: st.highlight, tk });
-      list.scrollTop = top;
+    const selection = JSON.stringify([...st.selected]);
+    const view = JSON.stringify([
+      currentPresetName(), placing, st.mode, st.query, st.searchBody, [...st.collapsed], [...st.highlight],
+      tk, dupBanner.length, repairBanner.length, settings().mirrorIgnore?.[d.name] === true, settings().cotManual?.[d.name] || null
+    ]);
+    if (st.listSig?.draft !== draftId(d) || st.listSig.rev !== d.rev || st.listSig.view !== view || st.listSig.selection !== selection || !list.firstElementChild) {
+      const top = list.firstElementChild ? list.scrollTop : 0;
+      st.listSig = { draft: draftId(d), rev: d.rev, view, selection };
+      mountDraftList(list, d, { mode: "organize", editing: () => pane.id, place: placing, inside: st.mode !== "newgroup", selected: (st.mode === "newgroup" || st.mode === "newentry") ? void 0 : st.selected, collapsed: st.collapsed, query: st.query, searchBody: st.searchBody, highlight: st.highlight, tk }, dupBanner + repairBanner, top);
       readyTris(list);
     }
     list.classList.toggle("pa-tk-on", tk);
     paintTkTotal(d);
     if (pane.id && (pane.preset !== d.name || !d.prompt(pane.id) || !wideEdit())) closePane();
-    else markPaneRow();
+    else if (pane.id) markPaneRow();
     list.classList.toggle("pa-placing", placing);
     syncListMode();
     const n = st.selected.size;
@@ -343,9 +361,11 @@ function mountOrganize(page) {
     list.classList.toggle("pa-move-has-topbtn", placing);
     page.querySelector("[data-tool=fold]").textContent = allFolded(d) ? "全部展开" : "全部折叠";
     if (st.highlight.size) {
+      flushPendingList(list);
       const first = list.querySelector(".pa-flash");
       scrollToView(first);
-      setTimeout(() => {
+      clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => {
         st.highlight.clear();
         list.querySelectorAll(".pa-flash").forEach((x) => x.classList.remove("pa-flash"));
       }, 1600);
@@ -353,6 +373,7 @@ function mountOrganize(page) {
   }
   // 2.3.6 只改选中状态时不重建整个列表：直接改各行、各组的勾选样式和底栏
   function paintSel() {
+    flushPendingList(list);
     cancelGroupName?.();
     const d = draft();
     syncListMode();
@@ -364,6 +385,7 @@ function mountOrganize(page) {
       sec.classList.toggle("pa-gsel", all);
       sec.querySelector(":scope > .pa-ghead [data-act=gselect]")?.setAttribute("aria-pressed", String(all));
     });
+    if (st.listSig?.draft === draftId(d)) st.listSig.selection = JSON.stringify([...st.selected]);
     const n = st.selected.size;
     selbar.hidden = n === 0;
     rootEl?.classList.toggle("pa-selecting", !selbar.hidden);
@@ -489,7 +511,10 @@ function mountOrganize(page) {
   // 页签行的眼睛改了设置之后
   const tkRepaint = () => render();
   const offTk = tkSubscribe(() => { if (draftViewVisible(page)) paintTk(); });
-  const visibleRows = () => [...list.querySelectorAll(".pa-row[data-id]")].filter((r) => !r.closest(".pa-collapsed")).map((r) => r.dataset.id);
+  function visibleRows() {
+    flushPendingList(list);
+    return [...list.querySelectorAll(".pa-row[data-id]")].filter((r) => !r.closest(".pa-collapsed")).map((r) => r.dataset.id);
+  }
   const ordered = () => {
     const d = draft();
     return d.sortByOrder([...st.selected]);
@@ -499,6 +524,7 @@ function mountOrganize(page) {
   const glideList = (fn) => glide(list, ".pa-row[data-id], .pa-group[data-gid]", (n) => n.dataset.id ? `r:${n.dataset.id}` : `g:${n.dataset.gid}`, fn);
   // gid：放进哪个组；null＝放在组外（整组选中的分组保持成组）
   function doMove(where, gid, label = "移动") {
+    flushPendingList(list);
     const d = draft();
     const ids = ordered();
     glideList(() => {
@@ -516,8 +542,10 @@ function mountOrganize(page) {
     ids.forEach((i) => st.highlight.add(i));
   }
   function showGroup(gid) {
+    flushPendingList(list);
     setOpen(draft(), gid, true);
     render();
+    flushPendingList(list);
     scrollToView(list.querySelector(`.pa-group[data-gid="${CSS.escape(gid)}"]`));
   }
   function startNewGroup() {
@@ -801,6 +829,7 @@ function mountOrganize(page) {
     if (t === "smart") smartGroups(d);
   });
   movebar.addEventListener("click", (e) => {
+    flushPendingList(list);
     const a = e.target.closest("[data-mv]")?.dataset.mv;
     if (a === "cancel") {
       if (st.mode === "move") st.selected.clear();
@@ -843,6 +872,7 @@ function mountOrganize(page) {
     }
   });
   selbar.addEventListener("click", async (e) => {
+    flushPendingList(list);
     const a = e.target.closest("[data-sel]")?.dataset.sel;
     if (!a) return;
     const ids = ordered();
@@ -1127,6 +1157,19 @@ function mountOrganize(page) {
     page.classList.add("pa-edit-open");
     markPaneRow();
   }
+  function saveEntry(d, id, next) {
+    flushPendingList(list);
+    // 仅在当前列表确实对应这份草稿时打补丁。区间缓存更新时会生成新 Set。
+    if (!st.query && !st.mode && st.listSig?.draft === draftId(d) && d.name === focusPreset()) {
+      const prevCotSig = d.withReadIndex(() => cotRegion(d));
+      patchNext = { kind: "edit", id, prevCotSig };
+    }
+    try {
+      mutate(d, "编辑条目", (x) => Object.assign(x.prompt(id), next));
+    } finally {
+      patchNext = null;
+    }
+  }
   function savePane() {
     const dd = getDraft(pane.preset);
     const cur = dd?.prompt(pane.id);
@@ -1137,10 +1180,15 @@ function mountOrganize(page) {
     const next = entryChanges(cur, pane.form.read());
     if (next) {
       const id = pane.id;
-      mutate(dd, "编辑条目", (x) => Object.assign(x.prompt(id), next));
+      saveEntry(dd, id, next);
       toast("已保存", "success");
     }
-    openPane(getDraft(pane.preset), pane.id, { force: true });
+    // 保留输入框、光标和滚动位置，回填规范化后的深度和顺序。
+    if (pane.id && pane.preset === dd.name) {
+      pane.form.markSaved(cur);
+      const title = paneEl.querySelector(".pa-editpane-head b");
+      if (title.textContent !== (cur.name || pane.id)) title.textContent = cur.name || pane.id;
+    }
   }
   // ✕ 和 Esc：有没保存的修改时先问；「取消」直接放弃
   let paneAsking = false;
@@ -1178,7 +1226,7 @@ function mountOrganize(page) {
     if (!cur) return toast("条目已不存在，未保存", "warning");
     const next = entryChanges(cur, r);
     if (!next) return;
-    mutate(dd, "编辑条目", (x) => Object.assign(x.prompt(id), next));
+    saveEntry(dd, id, next);
     toast("已保存", "success");
   }
   async function repairGroups(d, groupId) {
@@ -1298,6 +1346,7 @@ function mountOrganize(page) {
   list.addEventListener("pointerdown", (e) => {
     const h = e.target.closest(".pa-handle");
     if (!h || st.mode) return;
+    flushPendingList(list);
     e.preventDefault();
     const d = draft();
     const head = h.closest(".pa-ghead");
@@ -1433,7 +1482,35 @@ function mountOrganize(page) {
   const paintTriEl = paintTri;
   // 2.3.6 单条开关、分组开关只改了开关状态：就地改这一行（或这一组）和计数，不重建整个列表
   let patchNext = null;
+  function patchEntry({ id, prevCotSig }) {
+    const d = draft();
+    if (st.query || st.mode || st.listSig?.draft !== draftId(d)) return false;
+    const oldRow = list.querySelector(`.pa-row[data-id="${CSS.escape(id)}"]`);
+    // 异常预设可能重复引用同一编号，不能只改第一个匹配项。
+    if (!oldRow || !d.prompt(id) || d.order.filter(o => o.identifier === id).length !== 1) return false;
+    return d.withReadIndex(() => {
+      const region = cotRegion(d);
+      if (region.size !== prevCotSig.size) return false;
+      for (const member of region) if (!prevCotSig.has(member)) return false;
+      const opts = { mode: "organize", selected: st.selected, highlight: st.highlight, tk: list.classList.contains("pa-tk-on"), region };
+      const ctx = listRowContext(d, opts);
+      const row = el(renderListRow(d, id, opts, ctx));
+      for (const cls of ["pa-sel", "pa-editing"]) row.classList.toggle(cls, oldRow.classList.contains(cls));
+      oldRow.replaceWith(row);
+      const gtk = row.closest(".pa-group")?.querySelector(":scope > .pa-ghead > .pa-gtk");
+      if (gtk) {
+        // 一个分组可能被拆成多段，只重算当前段。
+        const block = d.blocks().find((b) => b.ids.includes(id));
+        if (block) gtk.textContent = tkFmt(tkSumOf(d, block.ids, (i) => ctx.enabledMap.get(i)));
+      }
+      paintTkTotal(d);
+      st.listSig.rev = d.rev;
+      if (pane.id === id && pane.preset === d.name) paneEl.querySelector(".pa-editpane-head b").textContent = d.prompt(id).name || id;
+      return true;
+    });
+  }
   function patchSwitch(p) {
+    flushPendingList(list);
     const d = draft();
     const en = new Map(d.order.map((x) => [x.identifier, x.enabled !== false]));
     if (p.kind === "group") {
@@ -1478,14 +1555,24 @@ function mountOrganize(page) {
     const p = patchNext;
     patchNext = null;
     if (kind !== "status" && name === focusPreset() && draftViewVisible(page)) {
-      if (p && kind === "content" && patchSwitch(p)) return;
+      if (p && kind === "content" && (p.kind === "edit" ? patchEntry(p) : patchSwitch(p))) return;
       render();
+      // 撤销等外部变更后同步已保存的编辑栏，保留用户尚未提交的输入。
+      if (kind === "content" && pane.id && !pane.form.dirty()) {
+        const d = draft();
+        if (entryChanges(d.prompt(pane.id), pane.form.read())) openPane(d, pane.id, { force: true });
+      }
     }
   });
-  return { render: () => {
-    picker.refresh();
-    render();
-  }, destroy: () => { cancelPress(); endDrag(false); off(); offTk(); }, tkToggle, tkRepaint, focusIds: (ids) => {
+  return { render, destroy() {
+    clearTimeout(highlightTimer);
+    cancelPress();
+    endDrag(false);
+    cancelPendingList(list);
+    off();
+    offTk();
+  }, tkToggle, tkRepaint, focusIds: (ids) => {
+    flushPendingList(list);
     const d = draft();
     ids.forEach((i) => {
       const g = d.groupOf(i);

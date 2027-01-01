@@ -15,11 +15,11 @@ let bundle = `var BUILD_KIND='extension',VERSION=${JSON.stringify(pkg.version)},
 for (const file of order) {
   if (file === 'main.js') bundle += `
     window.__perf = { renders: [], regions: 0, analyses: 0 };
-    const testRender = renderList, testRegion = cotRegion, testAnalyze = analyze;
-    renderList = function(d, options) {
-      const t = performance.now(), html = testRender(d, options);
-      window.__perf.renders.push({ name:d.name, mode:options.mode, ms:performance.now()-t, rows:(html.match(/class="pa-row/g)||[]).length });
-      return html;
+    const testRender = mountDraftList, testRegion = cotRegion, testAnalyze = analyze;
+    mountDraftList = function(box, d, options, ...rest) {
+      const t = performance.now(), result = testRender(box, d, options, ...rest);
+      window.__perf.renders.push({ name:d.name, mode:options.mode, ms:performance.now()-t, rows:box.querySelectorAll('.pa-row').length });
+      return result;
     };
     cotRegion = function(...args) { window.__perf.regions++; return testRegion(...args); };
     analyze = function(...args) { window.__perf.analyses++; return testAnalyze(...args); };
@@ -87,9 +87,20 @@ try {
     assert.ok(JSON.stringify(await saved(page)) === JSON.stringify(original), '折叠与选择不写入预设');
 
     await foldAll(page);
+    await page.evaluate(() => window.__presetAtelier.flushPendingList());
     assert.equal(await list.locator('.pa-row').count(), 1200);
     await page.evaluate(() => { window.__perf.anchor = document.querySelector('.pa-list .pa-row'); window.__perf.before = window.__perf.renders.length; window.__perfNotify(); });
     assert.equal(await page.evaluate(() => window.__perf.renders.length - window.__perf.before), 0, '仅保存状态通知不重建列表');
+    assert.equal(await page.evaluate(() => window.__perf.anchor.isConnected), true);
+
+    await page.evaluate(async () => {
+      const c = SillyTavern.getContext();
+      for (let i = 0; i < 3; i++) {
+        await c.eventSource.emit(c.eventTypes.PRESET_CHANGED, { apiId: 'openai', name: window.__mock.live.preset_settings_openai });
+        await c.eventSource.emit(c.eventTypes.OAI_PRESET_CHANGED_AFTER);
+      }
+    });
+    assert.equal(await page.evaluate(() => window.__perf.renders.length - window.__perf.before), 0, '重复预设事件不重建1200行列表');
     assert.equal(await page.evaluate(() => window.__perf.anchor.isConnected), true);
 
     // 单条开关就地改这一行，不重建列表；保存开始、完成也不重建。正文、其他角色顺序和其余1199个开关均保留。

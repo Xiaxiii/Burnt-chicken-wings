@@ -36,14 +36,11 @@ var ICON = {
 function renderList(draft, o) {
   return draft.withReadIndex(() => renderIndexedList(draft, o));
 }
-function renderIndexedList(draft, o) {
+function listRowContext(draft, o) {
   const q = (o.query || "").trim().toLowerCase();
   const sel = o.selected || /* @__PURE__ */ new Set();
-  const collapsed = o.collapsed || /* @__PURE__ */ new Set();
   const place = !!o.place;
-  const inside = place && o.inside !== false;
   const showSwitch = o.mode === "organize" && !place;
-  const showHandle = showSwitch;
   // 2.12.6 每条的 token 数：小字在眼睛左边一列。2.12.8 分组头：开着几条（5/7）紧跟组名，token 合计在右边，和条目的数字同一列
   const showTk = !!o.tk && (showSwitch || o.mode === "source");
   const m = o.marker || null;
@@ -51,13 +48,16 @@ function renderIndexedList(draft, o) {
   // 搜索：先看看得见的（条目名、标签、分组名）；只在正文里出现的另算，默认不列出，
   // 打开「正文里还有 N 条」后列出来，并在名称下面显示正文里匹配的那一句，免得看不出为什么会搜到它
   const hits = new Map();
+  const shapes = q ? new Map() : null;
   let nameHits = 0, bodyHits = 0;
   if (q) {
     for (const o2 of draft.order) {
       const id = o2.identifier;
       const p = draft.prompt(id);
       const gName = String(draft.group(draft.groupOf(id))?.name || "").toLowerCase();
-      if ((p?.name || id).toLowerCase().includes(q) || tagText(draft, id).toLowerCase().includes(q) || gName.includes(q)) {
+      const nameMatch = (p?.name || id).toLowerCase().includes(q) || gName.includes(q);
+      if (!nameMatch && p && !draft.isMarker(id) && String(p.content || "").trim()) shapes.set(id, detectShape(p.content));
+      if (nameMatch || tagText(draft, id, shapes.get(id)).toLowerCase().includes(q)) {
         hits.set(id, { body: false });
         nameHits++;
       } else {
@@ -70,59 +70,166 @@ function renderIndexedList(draft, o) {
       }
     }
   }
-  const matches = (id) => !q || hits.has(id);
   const enabledMap = new Map(draft.order.map((x) => [x.identifier, x.enabled !== false]));
-  const manual = draft.cotManual || {};
-  let region;
-  const row = (id) => {
-    if (!matches(id)) return "";
-    const p = draft.prompt(id);
-    const name = p?.name || id;
-    const on = enabledMap.get(id);
-    const marker = draft.isMarker(id);
-    const empty = !String(p?.content || "").trim();
-    let badge = "";
-    if (o.badge) badge = o.badge(id);
-    else if (!marker && !empty) {
-      const s = detectShape(p?.content);
-      if (s.shape === "wrap" || s.shape === "tagname") badge = `<span class="pa-chip" title="写入变量">${markText(tagText(draft, id), q)}</span>`;
-      else if (s.shape === "init") badge = '<span class="pa-chip pa-chip-dim">变量初始化</span>';
-      if (isCotEntry(draft, id, manual, region || (region = cotRegion(draft)))) badge += '<span class="pa-chip pa-chip-cot">CoT</span>';
-    }
-    if (marker) badge = '<span class="pa-chip pa-chip-dim">系统位置</span>';
-    // 2.7.4 名称下一行：角色、插入深度、标签
-    const meta = marker || empty && !marker ? "" : `${p?.role && p.role !== "system" && ROLE_TEXT[p.role] ? `<span>${ROLE_TEXT[p.role]}</span>` : ""}${p?.injection_position === 1 ? `<span>深度 ${esc(p.injection_depth ?? 4)}</span>` : ""}`;
-    const at = m?.at === "row" && m.id === id;
-    const hl = o.highlight?.has(id) ? " pa-flash" : "";
-    return `<div class="pa-row${at ? " pa-at" : ""}${sel.has(id) ? " pa-sel" : ""}${on ? "" : " pa-off"}${empty && !marker ? " pa-sep" : ""}${hl}" data-id="${esc(id)}" tabindex="0">
+  return {
+    q, sel, place, showSwitch, showTk, m, mark, hits, shapes, nameHits, bodyHits, enabledMap,
+    manual: draft.cotManual || {}, region: o.region
+  };
+}
+function renderListRow(draft, id, o, ctx = listRowContext(draft, o)) {
+  const { q, sel, showSwitch, showTk, m, mark, hits, shapes, enabledMap } = ctx;
+  if (q && !hits.has(id)) return "";
+  const p = draft.prompt(id);
+  const name = p?.name || id;
+  const on = enabledMap.get(id);
+  const marker = draft.isMarker(id);
+  const empty = !String(p?.content || "").trim();
+  let badge = "";
+  if (o.badge) badge = o.badge(id);
+  else if (!marker && !empty) {
+    const s = shapes?.get(id) ?? detectShape(p?.content);
+    if (s.shape === "wrap" || s.shape === "tagname") badge = `<span class="pa-chip" title="写入变量">${markText(tagText(draft, id, s), q)}</span>`;
+    else if (s.shape === "init") badge = '<span class="pa-chip pa-chip-dim">变量初始化</span>';
+    if (isCotEntry(draft, id, ctx.manual, ctx.region ??= cotRegion(draft))) badge += '<span class="pa-chip pa-chip-cot">CoT</span>';
+  }
+  if (marker) badge = '<span class="pa-chip pa-chip-dim">系统位置</span>';
+  // 2.7.4 名称下一行：角色、插入深度、标签
+  const meta = marker || empty && !marker ? "" : `${p?.role && p.role !== "system" && ROLE_TEXT[p.role] ? `<span>${ROLE_TEXT[p.role]}</span>` : ""}${p?.injection_position === 1 ? `<span>深度 ${esc(p.injection_depth ?? 4)}</span>` : ""}`;
+  const at = m?.at === "row" && m.id === id;
+  const hl = (o.highlight?.has(id) ? " pa-flash" : "") + (o.editing?.() === id ? " pa-editing" : "");
+  return `<div class="pa-row${at ? " pa-at" : ""}${sel.has(id) ? " pa-sel" : ""}${on ? "" : " pa-off"}${empty && !marker ? " pa-sep" : ""}${hl}" data-id="${esc(id)}" tabindex="0">
             <span class="pa-check" aria-hidden="true"></span>
             <span class="pa-namebox"><span class="pa-nameline"><span class="pa-name" title="${esc(name)}">${hits.get(id)?.body ? esc(name) : markText(name, q)}</span>${badge ? `<span class="pa-badges">${badge}</span>` : ""}</span>${hits.get(id)?.body ? `<small class="pa-hitline">正文：${hits.get(id).snip}</small>` : ""}${meta ? `<small class="pa-meta">${meta}</small>` : ""}</span>
             ${showTk ? `<small class="pa-tk">${marker || empty ? "" : tkFmt(tkOfEntry(draft, id))}</small>` : ""}
             <button class="pa-icon-btn pa-peek" data-act="peek" aria-label="查看或编辑" title="查看或编辑">${ICON.eye}</button>
             ${showSwitch ? `<label class="pa-switch" title="开关"><input type="checkbox" data-act="toggle" aria-label="开启「${esc(name)}」" ${on ? "checked" : ""}><i></i></label>` : ""}
-            ${showHandle ? `<span class="pa-handle" data-act="drag" role="button" tabindex="0" aria-label="拖动">${ICON.grip}</span>` : ""}
+            ${showSwitch ? `<span class="pa-handle" data-act="drag" role="button" tabindex="0" aria-label="拖动">${ICON.grip}</span>` : ""}
         </div>${at ? mark : ""}`;
+}
+// 每个容器独立调度。已挂载的节点一直保留，超长分组的后续行接在同一个组体里。
+const pendingLists = new Map();
+let listGeneration = 0;
+function cancelPendingList(box) {
+  const job = pendingLists.get(box);
+  if (!job) return;
+  cancelAnimationFrame(job.frame);
+  pendingLists.delete(box);
+  box.removeAttribute("aria-busy");
+}
+function flushPendingList(box) {
+  if (!box) {
+    for (const target of [...pendingLists.keys()]) flushPendingList(target);
+    return;
+  }
+  pendingLists.get(box)?.finish();
+}
+function mountListParts(box, parts, { prefix = "", top = 0, scroll = box, draft = null } = {}) {
+  cancelPendingList(box);
+  const renderToken = ++listGeneration;
+  const total = parts.reduce((n, p) => n + Math.max(1, p.items.length), 0);
+  if (total <= 120) {
+    box.innerHTML = prefix + parts.map(p => p.wrap(p.items.map(p.row).join(""))).join("");
+    if (top) scroll.scrollTop = top;
+    return;
+  }
+  let index = 0, offset = 0, body = null;
+  const job = { renderToken, frame: 0, finish };
+  const current = () => pendingLists.get(box)?.renderToken === renderToken;
+  const append = (target, html) => {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const fragment = template.content;
+    const first = fragment.firstElementChild;
+    for (const tri of fragment.querySelectorAll('.pa-tri[data-ready="0"]')) tri.dataset.ready = "1";
+    target.append(fragment);
+    return first;
   };
-  let html = "";
+  function batch() {
+    let left = 100, html = "";
+    while (index < parts.length && left > 0) {
+      const p = parts[index];
+      const end = Math.min(offset + left, p.items.length);
+      const rows = p.items.slice(offset, end).map(p.row).join("");
+      left -= Math.max(1, end - offset);
+      if (offset) append(body, rows);
+      else if (end === p.items.length) html += p.wrap(rows);
+      else {
+        if (html) append(box, html);
+        html = "";
+        const node = append(box, p.wrap(rows));
+        body = p.flat ? box : p.body ? node.querySelector(p.body) : node;
+      }
+      if (end < p.items.length) offset = end;
+      else { index++; offset = 0; body = null; }
+    }
+    if (html) append(box, html);
+    if (index === parts.length) cancelPendingList(box);
+  }
+  function run(all) {
+    if (!current()) return;
+    const work = () => {
+      do { batch(); } while (all && current());
+    };
+    if (draft) draft.withReadIndex(work);
+    else work();
+  }
+  function finish() { run(true); }
+  function next() {
+    if (!current()) return;
+    if (!box.isConnected) return cancelPendingList(box);
+    run(false);
+    if (current()) job.frame = requestAnimationFrame(next);
+  }
+  pendingLists.set(box, job);
+  box.setAttribute("aria-busy", "true");
+  box.innerHTML = prefix;
+  run(false);
+  if (top > 0) {
+    while (current() && scroll.scrollHeight - scroll.clientHeight < top) run(false);
+    scroll.scrollTop = top;
+  }
+  if (current()) job.frame = requestAnimationFrame(next);
+}
+function mountDraftList(box, draft, o, prefix = "", top = 0) {
+  draft.withReadIndex(() => {
+    const plan = prepareList(draft, o);
+    mountListParts(box, plan.parts, { prefix: prefix + plan.header, top, draft });
+  });
+}
+function renderIndexedList(draft, o) {
+  const { header, parts } = prepareList(draft, o);
+  return header + parts.map(p => p.wrap(p.items.map(p.row).join(""))).join("");
+}
+function prepareList(draft, o) {
+  const ctx = listRowContext(draft, o);
+  const { q, sel, place, showSwitch, showTk, m, mark, nameHits, bodyHits, enabledMap } = ctx;
+  const collapsed = o.collapsed || new Set();
+  const inside = place && o.inside !== false;
+  const row = (id) => renderListRow(draft, id, o, ctx);
+  const parts = [];
+  let header = "";
   if (q) {
     const more = bodyHits ? `<button class="pa-link" data-act="qbody">${o.searchBody ? `收起正文里出现的 ${bodyHits} 条` : `正文里还有 ${bodyHits} 条 ›`}</button>` : "";
-    html += `<div class="pa-qsum">${nameHits ? `名称、标签、分组名匹配 <b>${nameHits}</b> 条` : "名称、标签、分组名里没有"}${more ? " · " + more : ""}</div>`;
-    if (!nameHits && !(o.searchBody && bodyHits)) return html + (bodyHits ? "" : '<p class="pa-empty">没有匹配的条目</p>');
+    header += `<div class="pa-qsum">${nameHits ? `名称、标签、分组名匹配 <b>${nameHits}</b> 条` : "名称、标签、分组名里没有"}${more ? " · " + more : ""}</div>`;
+    if (!nameHits && !(o.searchBody && bodyHits)) return { header: header + (bodyHits ? "" : '<p class="pa-empty">没有匹配的条目</p>'), parts };
   }
-  if (place) html += m?.at === "top" ? mark : `<button class="pa-slot" data-act="top">↑ 最前面</button>`;
+  if (place) header += m?.at === "top" ? mark : `<button class="pa-slot" data-act="top">↑ 最前面</button>`;
   for (const b of draft.blocks()) {
     if (b.empty && (q || o.mode === "source")) continue;
+    const isCol = !!b.groupId && !q && collapsed.has(b.groupId);
+    const shown = isCol ? [] : q ? b.ids.filter(id => ctx.hits.has(id)) : b.ids;
+    if (q && !shown.length) continue;
     if (!b.groupId) {
-      const rows = b.ids.map(row).filter(Boolean);
-      // --n：行数，屏幕外整块跳过渲染时按它占位（见样式 2.4.0）
-      if (rows.length) html += `<div class="pa-loose" style="--n:${rows.length}">${rows.join("")}</div>`;
+      if (shown.length) parts.push({ items: shown, row, wrap: rows => `<div class="pa-loose" style="--n:${shown.length}">${rows}</div>` });
       continue;
     }
+    parts.push({ items: shown, row, body: ".pa-gbody", wrap: visibleRows => groupHtml(b, isCol, shown, visibleRows) });
+  }
+  if (!parts.length && !header) header = '<p class="pa-empty">没有匹配的条目</p>';
+  return { header, parts };
+
+  function groupHtml(b, isCol, shown, visibleRows) {
     const g = draft.group(b.groupId);
-    const isCol = !q && collapsed.has(b.groupId);
-    const shown = isCol ? [] : b.ids.map(row).filter(Boolean);
-    const visibleRows = shown.join("");
-    if (q && !visibleRows) continue;
     const onCount = b.ids.filter((id) => enabledMap.get(id)).length;
     const allSel = b.ids.length && b.ids.every((id) => sel.has(id));
     const first = b.ids[0] || "";
@@ -134,7 +241,7 @@ function renderIndexedList(draft, o) {
     const startSlot = inside && !isCol && b.part === 1 ? atStart ? mark : `<button class="pa-slot pa-slot-in" data-act="gstart" data-gid="${esc(b.groupId)}">${b.empty ? "↓ 放入此组" : "↑ 组内最前"}</button>` : "";
     const emptyNote = b.empty && !startSlot ? '<p class="pa-gempty">空分组</p>' : "";
     const triState = draft.groupTriState ? draft.groupTriState(b.groupId) : draft.groupOff(b.groupId) ? "off" : (b.empty || onCount === b.ids.length ? "all" : "mid");
-    html += `<section class="pa-group${hasAt ? " pa-has-at" : ""}${afterHere ? " pa-after-at" : ""}${isCol ? " pa-collapsed" : ""}${b.empty ? " pa-gempty-box" : ""}${draft.groupOff(b.groupId) ? " pa-goff" : ""}${allSel && !b.empty ? " pa-gsel" : ""}" data-gid="${esc(b.groupId)}">
+    return `<section class="pa-group${hasAt ? " pa-has-at" : ""}${afterHere ? " pa-after-at" : ""}${isCol ? " pa-collapsed" : ""}${b.empty ? " pa-gempty-box" : ""}${draft.groupOff(b.groupId) ? " pa-goff" : ""}${allSel && !b.empty ? " pa-gsel" : ""}" data-gid="${esc(b.groupId)}">
             <header class="pa-ghead" data-gid="${esc(b.groupId)}" data-first="${esc(first)}" data-last="${esc(last)}" tabindex="0">
                 ${caret ? `<button class="pa-icon-btn pa-caret${isCol ? "" : " open"}" data-act="collapse" aria-label="展开或折叠" aria-expanded="${!isCol}">${ICON.caret}</button>` : `<button class="pa-icon-btn pa-group-select" data-act="gselect" aria-label="选择整组" aria-pressed="${!!allSel && !b.empty}"><span class="pa-check"></span></button>`}
                 <span class="pa-gname"${place ? "" : ' data-act="collapse" role="button" tabindex="0"'}>${markText(g?.name || "分组", q)}${b.parts > 1 ? `<em class="pa-split">第 ${b.part}/${b.parts} 段</em>` : ""}</span>${hasAt && isCol ? '<span class="pa-at-chip">位置在组内</span>' : ""}<span class="pa-gsp"></span>${showTk ? `<small class="pa-tk pa-gtk">${tkFmt(tkSumOf(draft, b.ids, (i) => enabledMap.get(i)))}</small>` : ""}${o.mode === "source" ? `<span class="pa-gcount" title="已开 ${onCount} 条，共 ${b.ids.length} 条">${onCount}/${b.ids.length}</span>` : ""}
@@ -145,7 +252,6 @@ function renderIndexedList(draft, o) {
             <div class="pa-gbody" style="--n:${shown.length}">${startSlot}${emptyNote}${visibleRows}</div>
         </section>${afterHere ? mark : ""}`;
   }
-  return html || '<p class="pa-empty">没有匹配的条目</p>';
 }
 // 2.12.20 分组总开关：16px 进度环 + n/N 的固定宽胶囊。点任意位置循环（有自定义组合：自定义 → 全开 → 全关 → 自定义；没有：全开 ⇄ 全关）
 var TRI_C = 37.7; // 2πr，r = 6
@@ -184,10 +290,10 @@ function readyTris(box) {
 }
 // 条目的标签（列表右侧显示的变量名）
 var ROLE_TEXT = { system: "系统", user: "用户", assistant: "AI" };
-function tagText(draft, id) {
+function tagText(draft, id, shape = null) {
   const p = draft.prompt(id);
   if (!p || draft.isMarker(id) || !String(p.content || "").trim()) return "";
-  const s = detectShape(p.content);
+  const s = shape ?? detectShape(p.content);
   return s.shape === "wrap" || s.shape === "tagname" ? String(draft.preset.extensions.presetAtelierEntryLabels?.[id] || s.varName || "") : "";
 }
 // 把文字里搜到的部分标出来（先拆开再分别转义，不会把转义后的 &amp; 之类拆坏）

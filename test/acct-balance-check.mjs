@@ -28,6 +28,7 @@ try {
   await page.route('**/api/backends/chat-completions/status', (r) => {
     const b = r.request().postDataJSON();
     via.push(b);
+    if (b.custom_url === 'https://relay.example/v1/usage#') return r.fulfill({ json: wallet });
     if (b.custom_url === 'https://example.com/api/user/self#') return r.fulfill({ json: { success: true, data: self } });
     r.fulfill({ json: { error: true } });
   });
@@ -40,8 +41,44 @@ try {
       return original(url, opts);
     };
   });
+  // 只在测试响应中暴露探测入口，验证实际直连和酒馆转发路径。
+  await page.route(/\/index\.js\?\d+$/, async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: await response.text() + '\nwindow.testRelay = balRelay;' });
+  });
   await page.goto('http://127.0.0.1:8765/test/site/index.html');
   await page.waitForFunction(() => window.__presetAtelier?.open);
+  const wallet = { remaining: 49.58, usage: { total: { actual_cost: 1.25 } } };
+  let usage = wallet, blocked = false;
+  const probes = [];
+  await page.route('https://relay.example/**', route => {
+    const request = route.request();
+    probes.push([new URL(request.url()).pathname, request.method(), request.headers().authorization]);
+    if (blocked) return route.abort();
+    if (!request.url().endsWith('/v1/usage')) return route.fulfill({ status: 404, headers: cors });
+    return route.fulfill({ json: usage, headers: cors });
+  });
+  const relay = () => page.evaluate(() => window.testRelay('https://relay.example/v1', 'sk-test', { source: 'custom', secretId: 'relay-key' }));
+  const result = { bal: 49.58, used: 1.25, cur: '$' };
+  assert.deepEqual(await relay(), result);
+  assert.deepEqual(probes.map(p => p[0]), ['/v1/dashboard/billing/subscription', '/dashboard/billing/subscription', '/api/usage/token', '/v1/usage']);
+  assert.deepEqual(probes.at(-1), ['/v1/usage', 'GET', 'Bearer sk-test']);
+  usage = { data: { mode: 'quota_limited', quota: { remaining: '0', used: '16.5', unit: 'rmb' } } };
+  assert.deepEqual(await relay(), { bal: 0, used: 16.5, cur: '¥' });
+  usage = { subscription: { monthly_usage_usd: 8, daily_usage_usd: 2 } };
+  assert.deepEqual(await relay(), { bal: null, used: 8, cur: '$', unlimited: true });
+  usage = { mode: 'unrestricted', rate_limits: {} };
+  assert.deepEqual(await relay(), { bal: null, used: null, cur: '$', unlimited: true });
+  usage = { data: { isValid: false, remaining: 5 } };
+  await assert.rejects(relay(), /密钥已失效或已停用/);
+  usage = { unrelated: true };
+  await assert.rejects(relay(), /OneAPI \/ NewAPI \/ Sub2API/);
+  blocked = true;
+  assert.deepEqual(await relay(), result);
+  assert.equal(via.at(-1).custom_url, 'https://relay.example/v1/usage#');
+  assert.equal(via.at(-1).secret_id, 'relay-key');
+  via.length = 0;
+  ok('Sub2API 钱包、配额、订阅、不限额、失效密钥、未知响应和酒馆跨域转发');
   await page.evaluate(async () => {
     const sec = await import('/test/site/scripts/secrets.js');
     sec.secret_state.api_key_custom.push({ id: 'k1', value: 'est', active: true });

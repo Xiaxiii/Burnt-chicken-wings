@@ -520,7 +520,7 @@ async function batchVarHookDialog(d, cotId = null, app = null) {
     } else return;
     paint();
   });
-  const ok = await sheet({ title: "批量用变量接入", body, wide: true, noFocus: true, guardDirty: true, onMount: (w) => { wrapRef = w; paint(); w.addEventListener("pa-closed", () => aiCtrl?.abort(), { once: true }); }, actions: [{ label: "取消", value: false }, { label: "接入", kind: "primary", value: true, validate: () => !!batch?.done.length }] });
+  const ok = await sheet({ title: "批量用变量接入", body, wide: true, noFocus: true, guardDirty: true, onMount: (w) => { wrapRef = w; paint(); w.addEventListener("pa-closed", () => { clearInterval(aiTick); aiCtrl?.abort(); }, { once: true }); }, actions: [{ label: "取消", value: false }, { label: "接入", kind: "primary", value: true, validate: () => !!batch?.done.length }] });
   if (!ok) return;
   if (JSON.stringify(d.toPreset()) !== version) return toast("预设已变化，请重新打开", "warning");
   let r = null;
@@ -548,42 +548,43 @@ function mountCot(page, app) {
   };
   let lastSig = "";
   let lastCtx = null;
-  function renderCovList(d, a, nm) {
-    const groupsOrder = [];
-    const byGroup = /* @__PURE__ */ new Map();
-    for (const [id, c2] of a.coverage) {
-      const ok = st.filter === "all" || (st.filter === "ok" ? c2.level === "var" || c2.level === "chain" : c2.level === st.filter);
-      if (!ok) continue;
-      const g = d.groupOf(id);
-      const gname = g ? d.group(g)?.name : "未分组";
-      if (!byGroup.has(gname)) {
-        byGroup.set(gname, []);
-        groupsOrder.push(gname);
+  function stopLists() {
+    for (const list of box.querySelectorAll(".pa-dead-list, .pa-cot-cards, .pa-cov-list")) cancelPendingList(list);
+  }
+  function renderCovList(list, d, a, nm, top) {
+    const byGroup = new Map();
+    d.withReadIndex(() => {
+      for (const [id, entry] of a.coverage) {
+        const ok = st.filter === "all" || (st.filter === "ok" ? entry.level === "var" || entry.level === "chain" : entry.level === st.filter);
+        if (!ok) continue;
+        const gid = d.groupOf(id);
+        const name = gid ? d.group(gid)?.name : "未分组";
+        if (!byGroup.has(name)) byGroup.set(name, []);
+        byGroup.get(name).push([id, entry]);
       }
-      byGroup.get(gname).push([id, c2]);
+    });
+    function row([id, c2]) {
+      const [cls, label] = LEVEL[c2.level];
+      const via = c2.manual ? `手动关联 → ${nm(c2.cot)}${c2.via ? "" : "（未检测到对应文字）"}`
+        : (c2.invalid ? "原关联已失效 · " : "") + (c2.level === "none" ? (c2.invalid ? "未提及" : "") : `${esc(c2.via)} → ${nm(c2.cot)}`);
+      const link = c2.level === "mention" || c2.invalid ? `<button class="pa-link" data-mention-link="${esc(id)}">修改关联</button>` : "";
+      const act = c2.level === "none" ? `<button class="pa-btn pa-btn-soft pa-hookbtn" data-hook="${esc(id)}">接入思维链</button>`
+        : c2.level === "mention" ? `<button class="pa-link" data-varhook="${esc(id)}" data-cot="${esc(c2.cot)}">用变量接入</button>`
+        : c2.level === "var" ? `<button class="pa-link pa-unhookbtn" data-unhook="${esc(id)}">取消接入</button>` : "";
+      return `<div class="pa-cov"><span class="pa-lv ${cls}">${c2.manual ? "手动关联" : label}</span><span class="pa-cov-name" title="${nm(id)}">${nm(id)}</span>${via ? `<small>${via}</small>` : ""}<div class="pa-cov-actions">${link}${act}</div></div>`;
     }
-    let out = "";
-    for (const gname of groupsOrder) {
-      out += `<div class="pa-cov-group" style="--n:${byGroup.get(gname).length}"><h4>${esc(gname)}</h4>`;
-      for (const [id, c2] of byGroup.get(gname)) {
-        const [cls, label] = LEVEL[c2.level];
-        const via = c2.manual ? `手动关联 → ${nm(c2.cot)}${c2.via ? "" : "（未检测到对应文字）"}`
-          : (c2.invalid ? "原关联已失效 · " : "") + (c2.level === "none" ? (c2.invalid ? "未提及" : "") : `${esc(c2.via)} → ${nm(c2.cot)}`);
-        const link = c2.level === "mention" || c2.invalid ? `<button class="pa-link" data-mention-link="${esc(id)}">修改关联</button>` : "";
-        const act = c2.level === "none" ? `<button class="pa-btn pa-btn-soft pa-hookbtn" data-hook="${esc(id)}">接入思维链</button>`
-          : c2.level === "mention" ? `<button class="pa-link" data-varhook="${esc(id)}" data-cot="${esc(c2.cot)}">用变量接入</button>`
-          : c2.level === "var" ? `<button class="pa-link pa-unhookbtn" data-unhook="${esc(id)}">取消接入</button>` : "";
-        out += `<div class="pa-cov"><span class="pa-lv ${cls}">${c2.manual ? "手动关联" : label}</span><span class="pa-cov-name" title="${nm(id)}">${nm(id)}</span>${via ? `<small>${via}</small>` : ""}<div class="pa-cov-actions">${link}${act}</div></div>`;
-      }
-      out += "</div>";
-    }
-    return out || '<p class="pa-hint">无</p>';
+    const parts = [...byGroup].map(([name, items]) => ({
+      items, row,
+      wrap: rows => `<div class="pa-cov-group" style="--n:${items.length}"><h4>${esc(name)}</h4>${rows}</div>`
+    }));
+    mountListParts(list, parts, { scroll: box, top, prefix: parts.length ? "" : '<p class="pa-hint">无</p>' });
   }
   function render() {
     let d;
     try {
       d = getDraft(focusPreset());
     } catch (e) {
+      stopLists();
       lastSig = "";
       lastCtx = null;
       box.innerHTML = `<p class="pa-empty">${esc(e.message)}</p>`;
@@ -595,6 +596,8 @@ function mountCot(page, app) {
     const manualKey = JSON.stringify([manual, d.cotMentionOverrides]);
     const sig = `${draftId(d)}|${d.rev}|${manualKey}`;
     if (sig === lastSig && box.firstElementChild) return;
+    stopLists();
+    const top = box.firstElementChild ? box.scrollTop : 0;
     lastSig = sig;
     const a = memoByDraft(d, "cot:" + manualKey, () => analyze(d, manual));
     const names = new Map(d.preset.prompts.map((p) => [p.identifier, p.name]));
@@ -621,34 +624,30 @@ function mountCot(page, app) {
                 <li><span class="pa-lv pa-lv-term">取消接入</span><span>位于「变量读到」各条右侧。去掉条目里写入问句变量的那句、思维链里读取它的那行、初始化条目里清空它的那行；其他条目也写这个变量时，只去掉这一条的写入。可撤销。</span></li>
                 <li><span class="pa-lv pa-lv-term">手动指定思维链</span><span>思维链未被识别时手动指定；误判的，在该条下点「不是思维链」。</span></li>
             </ul></div>`;
-    let deadHtml = "";
-    if (dead.length) {
-      // 一行写清是哪条、哪个变量、为什么；原因和操作收起，点开看
-      for (const i of dead) {
-        const vn = esc(i.varName.replace(/^全局:/, ""));
-        const similar = (i.similar || []).map((k) => k.replace(/^全局:/, ""));
-        // 写入方是思维链本身，或变量名以 cot 结尾：内容是思考步骤，要由思维链读，不能补成普通读取
-        const forCot = i.kind === "cotfrag" || i.ids.every((id) => a.cotIds.includes(id));
-        // 读它的是另一套关着的思维链时，不提供「开启」：会同时开两套思维链
-        const offCot = forCot ? (i.readersOff || []).filter((id) => isCotEntry(d, id, d.cotManual)) : [];
-        const offIds = (i.readersOff || []).filter((id) => !offCot.includes(id));
-        const off = (i.readersOff || []).map((id) => `「${nm(id)}」`).join("");
-        const tag = similar.length ? "名字对不上" : off ? "读取它的条目关着" : forCot ? "思维链没读" : "没有条目读取";
-        const why = similar.length
-          ? `写入的是「${vn}」，读取的是「${esc(similar.join("」「"))}」。酒馆变量名区分大小写和空格，不一致即读不到。`
-          : forCot
-            ? `该条将思考步骤写入「${vn}」，需在思维链中以 {{getvar::${vn}}} 读取。${off ? `读取方 ${off} 未开启。` : "当前思维链未读取该变量。"}${offCot.length ? "读取方属于另一套思维链，建议直接在当前思维链补充读取，避免并行。" : ""}`
-            : off
-              ? `内容存入变量「${vn}」，读取方 ${off} 未开启，未进入提示词。开启前请核对原用途。`
-              : `内容存入变量「${vn}」，无开启条目读取。若由脚本、世界书或其他扩展消费，以实际提示词为准。`;
-        // 同一条目可能写多个变量：下方「变量读到/间接读到」说的是另一个变量，这里只说这一个
-        const other = i.ids.filter((id) => ["var", "chain"].includes(a.coverage.get(id)?.level)).map((id) => `「${nm(id)}」经变量「${esc(String(a.coverage.get(id).via).split(" → ")[0].replace(/^全局:/, ""))}」已被思维链读到`);
-        // 2.5.1 两行：条目名在上、原因胶囊固定在右边，变量名小字在下
-        deadHtml += `<details class="pa-card pa-card-warn pa-dead"><summary><span class="pa-dead-main"><b class="pa-dead-name">${i.ids.map((id) => nm(id)).join("、")}</b><small class="pa-dead-var">变量「${vn}」</small></span><span class="pa-chip pa-chip-warn">${tag}</span></summary>
-                    <p class="pa-hint">${why}</p>${other.length ? `<p class="pa-hint">${other.join("；")}，与本条不矛盾：本条指变量「${vn}」。</p>` : ""}
-                    <div class="pa-card-act">${similar.length ? similar.map((k) => `<button class="pa-btn pa-btn-soft pa-btn-s" data-rename="${esc(i.varName)}" data-to="${esc((i.varName.startsWith("全局:") ? "全局:" : "") + k)}">改成「${esc(k)}」</button>`).join("") : ""}${offIds.length ? `<button class="pa-btn pa-btn-soft pa-btn-s" data-fix="${esc(offIds.join("|"))}">开启读取它的条目</button>` : ""}
-                    ${forCot ? `<button class="pa-btn pa-btn-s" data-cotread="${esc(i.varName)}">加入思维链读取</button>` : `<button class="pa-btn pa-btn-s" data-repair="${esc(i.varName)}">查看修复方案</button>`}<button class="pa-link" data-goto="${esc(i.ids.join("|"))}">在预设页查看</button></div></details>`;
-      }
+    function issueRow(i) {
+      const vn = esc(i.varName.replace(/^全局:/, ""));
+      const similar = (i.similar || []).map((k) => k.replace(/^全局:/, ""));
+      // 写入方是思维链本身，或变量名以 cot 结尾：内容是思考步骤，要由思维链读，不能补成普通读取
+      const forCot = i.kind === "cotfrag" || i.ids.every((id) => a.cotIds.includes(id));
+      // 读它的是另一套关着的思维链时，不提供「开启」：会同时开两套思维链
+      const offCot = forCot ? (i.readersOff || []).filter((id) => isCotEntry(d, id, d.cotManual)) : [];
+      const offIds = (i.readersOff || []).filter((id) => !offCot.includes(id));
+      const off = (i.readersOff || []).map((id) => `「${nm(id)}」`).join("");
+      const tag = similar.length ? "名字对不上" : off ? "读取它的条目关着" : forCot ? "思维链没读" : "没有条目读取";
+      const why = similar.length
+        ? `写入的是「${vn}」，读取的是「${esc(similar.join("」「"))}」。酒馆变量名区分大小写和空格，不一致即读不到。`
+        : forCot
+          ? `该条将思考步骤写入「${vn}」，需在思维链中以 {{getvar::${vn}}} 读取。${off ? `读取方 ${off} 未开启。` : "当前思维链未读取该变量。"}${offCot.length ? "读取方属于另一套思维链，建议直接在当前思维链补充读取，避免并行。" : ""}`
+          : off
+            ? `内容存入变量「${vn}」，读取方 ${off} 未开启，未进入提示词。开启前请核对原用途。`
+            : `内容存入变量「${vn}」，无开启条目读取。若由脚本、世界书或其他扩展消费，以实际提示词为准。`;
+      // 同一条目可能写多个变量：下方「变量读到/间接读到」说的是另一个变量，这里只说这一个
+      const other = i.ids.filter((id) => ["var", "chain"].includes(a.coverage.get(id)?.level)).map((id) => `「${nm(id)}」经变量「${esc(String(a.coverage.get(id).via).split(" → ")[0].replace(/^全局:/, ""))}」已被思维链读到`);
+      // 2.5.1 两行：条目名在上、原因胶囊固定在右边，变量名小字在下
+      return `<details class="pa-card pa-card-warn pa-dead"><summary><span class="pa-dead-main"><b class="pa-dead-name">${i.ids.map((id) => nm(id)).join("、")}</b><small class="pa-dead-var">变量「${vn}」</small></span><span class="pa-chip pa-chip-warn">${tag}</span></summary>
+                  <p class="pa-hint">${why}</p>${other.length ? `<p class="pa-hint">${other.join("；")}，与本条不矛盾：本条指变量「${vn}」。</p>` : ""}
+                  <div class="pa-card-act">${similar.length ? similar.map((k) => `<button class="pa-btn pa-btn-soft pa-btn-s" data-rename="${esc(i.varName)}" data-to="${esc((i.varName.startsWith("全局:") ? "全局:" : "") + k)}">改成「${esc(k)}」</button>`).join("") : ""}${offIds.length ? `<button class="pa-btn pa-btn-soft pa-btn-s" data-fix="${esc(offIds.join("|"))}">开启读取它的条目</button>` : ""}
+                  ${forCot ? `<button class="pa-btn pa-btn-s" data-cotread="${esc(i.varName)}">加入思维链读取</button>` : `<button class="pa-btn pa-btn-s" data-repair="${esc(i.varName)}">查看修复方案</button>`}<button class="pa-link" data-goto="${esc(i.ids.join("|"))}">在预设页查看</button></div></details>`;
     }
     // 2.5.0 标题和各项分开：标题一行不加框，每一项各自一个框
     let html = dead.length
@@ -656,7 +655,7 @@ function mountCot(page, app) {
             <div class="pa-verdict-top"><p class="pa-verdict-copy"><span class="pa-verdict-t"><b>${dead.length} 项变量读取待核对</b>${info}</span><small class="pa-verdict-sub">${styleLine}</small></p><button class="pa-btn pa-btn-primary pa-btn-s pa-verdict-btn" data-repair-all type="button" aria-label="一键修复变量读取">一键修复</button></div>
             ${legendNote}
         </div>
-        <div class="pa-cards pa-dead-list">${deadHtml}</div>`
+        <div class="pa-cards pa-dead-list"></div>`
       : `<div class="pa-verdict-line${a.cotIds.length ? " pa-good" : ""}"><div class="pa-verdict-top"><p>${a.cotIds.length ? "没有读取问题 · " : ""}${styleLine}</p>${info}</div>${legendNote}</div>`;
     html += `<div class="pa-cot-sum">
             <div><b>${a.cotIds.length}</b><span>思维链</span></div>
@@ -668,26 +667,31 @@ function mountCot(page, app) {
             <p class="pa-hint">${a.openers.map((id) => `「${nm(id)}」`).join("")}均以思考标签开头，模型会连写多套思考，篇幅变长、易爆思维链。通常只开一套，以条目名称或作者说明为准。</p>
             <div class="pa-card-act"><button class="pa-link" data-goto="${esc(a.openers.join("|"))}">在预设页查看</button></div></div>` : ""}`;
     html += `<div class="pa-row-head"><h3 class="pa-h">思维链读取的变量</h3><button class="pa-link" data-markpick="1">手动指定思维链</button></div>`;
-    html += '<div class="pa-cards">';
-    for (const c2 of a.cot) {
+    html += '<div class="pa-cards pa-cot-cards"></div>';
+    function cotRow(c2) {
       const reads = c2.reads.map((r) => `<li><span class="pa-chip">${esc(r.name)}</span>${r.suppliers.length ? r.suppliers.map((s) => `<span class="pa-sup">${nm(s)}</span>`).join("") : '<span class="pa-sup pa-dim">无开启的选项（为空）</span>'}</li>`).join("");
-      html += `<details class="pa-card"><summary><b>${nm(c2.id)}</b><small>${c2.reads.length ? `读取 ${c2.reads.length} 个变量` : "不读取变量（文字提及）"}</small></summary>
+      return `<details class="pa-card"><summary><b>${nm(c2.id)}</b><small>${c2.reads.length ? `读取 ${c2.reads.length} 个变量` : "不读取变量（文字提及）"}</small></summary>
                 ${reads ? `<ul class="pa-reads">${reads}</ul>` : ""}
                 ${c2.mentions.length ? `<p class="pa-hint">文中出现的标签和英文词：${c2.mentions.slice(0, 12).map(esc).join("、")}</p>` : ""}
                 <div class="pa-card-act pa-cot-act"><button class="pa-link" data-mark="${esc(c2.id)}" data-v="0">不是思维链</button><button class="pa-btn pa-btn-soft pa-btn-s" data-cotpick="${esc(c2.id)}">接入条目</button></div></details>`;
     }
-    html += "</div>";
     html += `<div class="pa-row-head"><h3 class="pa-h">开启条目与思维链的关联</h3>${a.cotIds.length ? `<button class="pa-link" data-batchhook="1">批量用变量接入</button>` : ""}</div>
             <p class="pa-hint">手动指定可多选。修改关联只影响插件识别。添加一行只写入所选条目，接入过多会增加思考耗时。</p>
             <div class="pa-seg pa-seg-s" role="tablist">
                 ${[["none", `未提及 ${counts.none}`], ["mention", `文字提及 ${counts.mention}`], ["ok", `变量读到 ${counts.var + counts.chain}`], ["all", "全部"]].map(([k, l]) => `<button type="button" role="tab" aria-selected="${st.filter === k}" data-f="${k}" class="${st.filter === k ? "on" : ""}">${l}</button>`).join("")}
             </div>`;
-    html += `<div class="pa-cov-list">${renderCovList(d, a, nm)}</div>`;
+    html += '<div class="pa-cov-list"></div>';
     if (a.optional.length) {
       html += `<details class="pa-card pa-optional"><summary>思维链已预留、但没有开启选项的变量（${a.optional.length}）</summary>
                 <ul class="pa-reads">${a.optional.map((o) => `<li><span class="pa-chip">${esc(o.varName)}</span>${o.ids.map((id) => `<span class="pa-sup">${nm(id)}</span>`).join("")}</li>`).join("")}</ul></details>`;
     }
     box.innerHTML = html;
+    const mountCards = (selector, items, row) => {
+      mountListParts(box.querySelector(selector), [{ items, row, flat: true, wrap: rows => rows }], { scroll: box, top, draft: d });
+    };
+    if (dead.length) mountCards(".pa-dead-list", dead, issueRow);
+    mountCards(".pa-cot-cards", a.cot, cotRow);
+    renderCovList(box.querySelector(".pa-cov-list"), d, a, nm, top);
   }
   box.addEventListener("click", async (e) => {
     const d = getDraft(focusPreset());
@@ -719,7 +723,7 @@ function mountCot(page, app) {
       });
       const covList = box.querySelector(".pa-cov-list");
       if (covList && lastCtx) {
-        covList.innerHTML = renderCovList(lastCtx.d, lastCtx.a, lastCtx.nm);
+        renderCovList(covList, lastCtx.d, lastCtx.a, lastCtx.nm, box.scrollTop);
         replay(covList, "pa-soft-in-box", 210);
       } else {
         lastSig = "";
@@ -768,7 +772,7 @@ function mountCot(page, app) {
   return { render: () => {
     picker.refresh();
     render();
-  }, destroy: off };
+  }, destroy() { stopLists(); off(); } };
 }
 
 // 思维链片段：选一条思维链和放在哪一行，预览后加入 {{getvar::片段}}

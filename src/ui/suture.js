@@ -400,10 +400,12 @@ function mountSuture(page, app) {
     const kind = srcList.dataset.kind;
     if (kind === "draft" && srcList._draft) {
       const d = srcList._draft;
-      const nonMarkers = d.order.filter((o) => !d.isMarker(o.identifier));
-      const enabledN = nonMarkers.filter((o) => d.isActive(o.identifier)).length;
+      const [total, enabledN] = d.withReadIndex(() => {
+        const entries = d.order.filter(o => !d.isMarker(o.identifier));
+        return [entries.length, entries.filter(o => d.isActive(o.identifier)).length];
+      });
       srcStat.hidden = false;
-      srcCnt.textContent = `共 ${nonMarkers.length} 条 · 已开 ${enabledN} 条`;
+      srcCnt.textContent = `共 ${total} 条 · 已开 ${enabledN} 条`;
       if (tkSync()) {
         paintSrcTkBtn(tkPresetTotal(d), "来源中生效条目的 token 合计，不含系统位置");
         if (srcList.classList.contains("pa-tk-on")) {
@@ -455,7 +457,7 @@ function mountSuture(page, app) {
   }
   // 世界书条目列表（酒馆里的世界书和世界书文件共用）。
   // 2.11.34 列表块按 --n 预估高度（content-visibility），世界书这里以前没写，重画时高度先按一行算，点选条目后列表跳回顶部
-  function renderWorldRows(items, from) {
+  function renderWorldRows(items, from, top) {
     srcList.dataset.kind = "world";
     srcList._items = items;
     srcList._from = from;
@@ -463,19 +465,25 @@ function mountSuture(page, app) {
     srcList.classList.toggle("pa-tk-on", tk);
     const wq = qOf("src").toLowerCase();
     const shown = wq ? items.filter((it) => String(it.name).toLowerCase().includes(wq) || String(it.content || "").toLowerCase().includes(wq)) : items;
-    srcList.innerHTML = qBar("src") + (wq ? `<div class="pa-qsum">匹配 <b>${shown.length}</b> 条（名称或正文）</div>` : "") + `<div class="pa-loose" style="--n:${shown.length}">${shown.map((it) => `<div class="pa-row${st.picked.has(it.id) ? " pa-sel" : ""}${it.enabled ? "" : " pa-off"}" data-wid="${esc(it.id)}" tabindex="0"><span class="pa-check"></span><span class="pa-name">${markText(it.name, wq)}</span>${tk ? `<small class="pa-tk">${String(it.content || "").trim() ? tkFmt(tkGet(it.content)) : ""}</small>` : ""}<button class="pa-icon-btn pa-peek" data-act="peek" aria-label="查看或编辑" title="查看或编辑">${ICON.eye}</button></div>`).join("") || `<p class="pa-empty">${wq ? "没有匹配的条目" : "没有条目"}</p>`}</div>`;
+    const prefix = qBar("src") + (wq ? `<div class="pa-qsum">匹配 <b>${shown.length}</b> 条（名称或正文）</div>` : "");
+    const row = it => `<div class="pa-row${st.picked.has(it.id) ? " pa-sel" : ""}${it.enabled ? "" : " pa-off"}" data-wid="${esc(it.id)}" tabindex="0"><span class="pa-check"></span><span class="pa-name">${markText(it.name, wq)}</span>${tk ? `<small class="pa-tk">${String(it.content || "").trim() ? tkFmt(tkGet(it.content)) : ""}</small>` : ""}<button class="pa-icon-btn pa-peek" data-act="peek" aria-label="查看或编辑" title="查看或编辑">${ICON.eye}</button></div>`;
+    const wrap = rows => `<div class="pa-loose" style="--n:${shown.length}">${rows || `<p class="pa-empty">${wq ? "没有匹配的条目" : "没有条目"}</p>`}</div>`;
+    mountListParts(srcList, [{ items: shown, row, wrap }], { prefix, top });
     paintSrcTk();
   }
   // 2.11.34 重画同一个来源（点选条目、展开分组）时保住列表的滚动位置；换了来源从头显示
-  let srcShown = "";
+  let srcShown = "", srcGeneration = 0, dstGeneration = 0;
   async function renderSrc() {
+    cancelPendingList(srcList);
+    const generation = ++srcGeneration;
     const shownKey = `${st.srcType}:${st.srcType === "preset" ? st.srcPreset : st.srcType === "world" ? st.srcWorld : st.srcType === "file" ? fileName() : ""}`;
-    const top = shownKey === srcShown ? srcList.scrollTop : 0;
+    const restore = !!srcList.firstElementChild;
+    const top = restore && shownKey === srcShown ? srcList.scrollTop : 0;
     srcShown = shownKey;
-    await renderSrcBody();
-    if (srcList.scrollTop !== top) srcList.scrollTop = top;
+    await renderSrcBody(generation, top);
+    if (restore && generation === srcGeneration && srcList.scrollTop !== top) srcList.scrollTop = top;
   }
-  async function renderSrcBody() {
+  async function renderSrcBody(generation, top) {
     if (regexSource()) {
       if (srcStat) srcStat.hidden = true;
       return renderRegexSrc();
@@ -501,13 +509,13 @@ function mountSuture(page, app) {
       const sel = new Set(d.order.map((o) => o.identifier).filter((id) => st.picked.has(keyOf(id))));
       const tk = tkSync() && tkEach();
       srcList.classList.toggle("pa-tk-on", tk);
-      srcList.innerHTML = qBar("src") + renderList(d, { mode: "source", selected: sel, collapsed: st.srcCollapsed, query: qOf("src"), searchBody: st.srcBody, tk });
+      mountDraftList(srcList, d, { mode: "source", selected: sel, collapsed: st.srcCollapsed, query: qOf("src"), searchBody: st.srcBody, tk }, qBar("src"), top);
       srcList.dataset.kind = "draft";
       srcList._draft = d;
       srcList._keyOf = keyOf;
       paintSrcTk();
     } else if (st.srcType === "file" && st.fileKind === "world") {
-      renderWorldRows(st.fileWorld.items, `世界书文件 ${st.fileWorld.name}`);
+      renderWorldRows(st.fileWorld.items, `世界书文件 ${st.fileWorld.name}`, top);
     } else if (st.srcType === "world") {
       if (!st.srcWorld) {
         if (srcStat) srcStat.hidden = true;
@@ -524,12 +532,12 @@ function mountSuture(page, app) {
           items = await readWorldbook(wname);
           st.worldCache.set(wname, items);
         } catch (e) {
-          if (st.srcType === "world" && st.srcWorld === wname) srcList.innerHTML = `<p class="pa-empty">读取失败：${esc(e.message)}</p>`;
+          if (generation === srcGeneration && st.srcType === "world" && st.srcWorld === wname) srcList.innerHTML = `<p class="pa-empty">读取失败：${esc(e.message)}</p>`;
           return;
         }
-        if (st.srcType !== "world" || st.srcWorld !== wname) return;
+        if (generation !== srcGeneration || st.srcType !== "world" || st.srcWorld !== wname) return;
       }
-      renderWorldRows(items, `世界书 ${wname}`);
+      renderWorldRows(items, `世界书 ${wname}`, top);
     } else {
       if (srcStat) srcStat.hidden = true;
       srcList.dataset.kind = "paste";
@@ -601,6 +609,7 @@ function mountSuture(page, app) {
   // 2.11.36 点选条目、整组选择只改列表里的勾选状态，不重画整个来源列表：
   // 1200 条的预设每点一下要重新生成、排版一遍，手机上一次 200 多毫秒，连着点就卡
   function paintPicked() {
+    flushPendingList(srcList);
     const d = srcList._draft;
     if (srcList.dataset.kind === "world") {
       for (const r of srcList.querySelectorAll(".pa-row[data-wid]")) r.classList.toggle("pa-sel", st.picked.has(r.dataset.wid));
@@ -716,11 +725,13 @@ function mountSuture(page, app) {
     }
     return `<div class="pa-dst-status"><span class="pa-dst-st-dot${marker ? " on" : ""}" aria-hidden="true"></span><span class="pa-dst-st-txt"><small>插入落点</small><b>${esc(locText)}</b></span><button type="button" class="pa-dst-toppill${on ? " on" : ""}" data-act="top">${on ? "已置顶" : "放最前"}</button></div>`;
   }
-  async function renderDstWorld() {
+  async function renderDstWorld(generation) {
     const slot = page.querySelector(".pa-dst-wbslot");
     try {
       await loadWbDraft();
+      if (generation !== dstGeneration) return;
     } catch (e) {
+      if (generation !== dstGeneration) return;
       dstList.innerHTML = `<p class="pa-empty">读取失败：${esc(e.message)}</p>`;
       return;
     }
@@ -730,12 +741,11 @@ function mountSuture(page, app) {
       dstList.innerHTML = '<p class="pa-empty">没有世界书</p>';
       return renderBar();
     }
-    const top = dstList.scrollTop;
+    const top = dstList.firstElementChild ? dstList.scrollTop : 0;
     dstList.classList.add("pa-placing");
-    dstList.innerHTML = qBar("dst") + (qOf("dst") ? "" : topChip(st.wbMarker, d)) + renderList(d, { mode: "target", place: true, inside: false, collapsed: new Set(), marker: st.wbMarker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody });
+    mountDraftList(dstList, d, { mode: "target", place: true, inside: false, collapsed: new Set(), marker: st.wbMarker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody }, qBar("dst") + (qOf("dst") ? "" : topChip(st.wbMarker, d)), top);
     bar.hidden = false;
     ngbar.hidden = true;
-    dstList.scrollTop = top;
     renderBar();
   }
   // 目标类型：预设 / 世界书
@@ -760,10 +770,12 @@ function mountSuture(page, app) {
     renderDst();
   });
   function renderDst() {
+    cancelPendingList(dstList);
+    const generation = ++dstGeneration;
     // 新建分组只对预设目标有意义
     const ngBtn = page.querySelector('.pa-pane [data-st="newgroup"]');
     if (ngBtn) ngBtn.hidden = st.dstType === "world";
-    if (st.dstType === "world") return renderDstWorld();
+    if (st.dstType === "world") return renderDstWorld(generation);
     let d;
     try {
       d = target();
@@ -780,14 +792,13 @@ function mountSuture(page, app) {
     st.marker = fixPlace(d, st.marker);
     st.dstFoldKey = `dst:${d.name}`;
     st.dstCollapsed = collapsedFrom(d, openSetFor(st.dstFoldKey));
-    const top = dstList.scrollTop;
+    const top = dstList.firstElementChild ? dstList.scrollTop : 0;
     dstList.classList.add("pa-placing");
     const dstQuick = st.newName || qOf("dst") ? "" : topChip(st.marker, d);
-    dstList.innerHTML = qBar("dst") + dstQuick + renderList(d, { mode: "target", place: true, inside: !st.newName, collapsed: st.dstCollapsed, marker: st.newName ? null : st.marker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody });
+    mountDraftList(dstList, d, { mode: "target", place: true, inside: !st.newName, collapsed: st.dstCollapsed, marker: st.newName ? null : st.marker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody }, qBar("dst") + dstQuick, top);
     bar.hidden = !!st.newName;
     ngbar.hidden = !st.newName;
     // 2.18.0 底部胶囊内联命名 + 上方点选位置
-    dstList.scrollTop = top;
     renderBar();
   }
   dstList.addEventListener("click", (e) => {
@@ -837,6 +848,7 @@ function mountSuture(page, app) {
       toggleOpen(d, st.dstFoldKey, gid, true);
       st.marker = { at: "gstart", gid };
       renderDst();
+      flushPendingList(dstList);
       scrollToView(dstList.querySelector(`.pa-group[data-gid="${CSS.escape(gid)}"]`));
       return;
     }
@@ -847,6 +859,7 @@ function mountSuture(page, app) {
   // 2.11.36 换缝合位置只挪「缝合位置」标记，不重画整个目标列表。
   // 要放的地方不在列表里（被搜索筛掉、分组收着）时返回 false，照旧整个重画
   function moveMark(m) {
+    flushPendingList(dstList);
     const el2 = (h) => { const t = document.createElement("template"); t.innerHTML = h; return t.content.firstElementChild; };
     let anchor = null;
     if (m.at === "top") anchor = dstList.querySelector('.pa-slot[data-act="top"]');
@@ -1167,6 +1180,7 @@ function mountSuture(page, app) {
       const left = views.length - doneG.size;
       await sheet({ title: round ? `AI 推荐位置 · 还剩 ${left} 组` : "AI 推荐位置", body, actions: [], onMount: (w) => {
         win = w;
+        w.addEventListener("pa-closed", () => { clearInterval(tick); controller?.abort(); }, { once: true });
         if (round) showLeft();
         else if (runs.length && runs.at(-1).label === auxLabel(auxTarget("suture"))) showRun(runs.length - 1);
         else run();
@@ -1182,6 +1196,7 @@ function mountSuture(page, app) {
       if (gid && st.dstFoldKey) toggleOpen(d, st.dstFoldKey, gid, true);
       if (layout() === "switch") setSide("dst");
       renderDst();
+      flushPendingList(dstList);
       scrollToView(dstList.querySelector(".pa-insert-mark"));
       // 预览里取消：停在缝合页，这一组和位置都还选着，其余的在底栏「接着缝」
       if (!await review()) return;
@@ -1206,6 +1221,7 @@ function mountSuture(page, app) {
     renderDst();
     // 2.12.6 位置还在：直接打开缝合预览；位置没了才停在缝合页让人重选。2.12.7 缝好后接着打开下一组的预览
     if (st.marker) {
+      flushPendingList(dstList);
       scrollToView(dstList.querySelector(".pa-insert-mark"));
       if (await review() && st.aiQueue.length) return aiQueueNext();
       return;
@@ -1332,6 +1348,8 @@ function mountSuture(page, app) {
   }
   // 常规缝合只读取当前选择，预设对比使用自己的只读快照与预览。
   async function review() {
+    flushPendingList(srcList);
+    flushPendingList(dstList);
     const d = target();
     const selectedMarker = fixPlace(d, st.marker);
     if (!selectedMarker) return renderDst();
@@ -1848,6 +1866,7 @@ function mountSuture(page, app) {
     st.highlight = new Set(newIds);
     renderSrc();
     renderDst();
+    flushPendingList(dstList);
     scrollToView(dstList.querySelector(".pa-flash"));
     setTimeout(() => {
       st.highlight = null;
@@ -2004,6 +2023,7 @@ function mountSuture(page, app) {
       toast(`已缝合 ${uids.length} 条到世界书「${d.name}」`, "success");
       renderSrc();
       await renderDst();
+      flushPendingList(dstList);
       scrollToView(dstList.querySelector(".pa-flash"));
       setTimeout(() => { st.highlight = null; }, 1500);
     } catch (e) {
@@ -2069,6 +2089,10 @@ function mountSuture(page, app) {
       renderDst();
     },
     destroy() {
+      srcGeneration++;
+      dstGeneration++;
+      cancelPendingList(srcList);
+      cancelPendingList(dstList);
       off();
       offTk();
     }
