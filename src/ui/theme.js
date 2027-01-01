@@ -3,8 +3,8 @@
 var THEMES = [
   { id: "su", name: "素", sub: "暖灰白底，默认", dots: ["#FFFFFF", "#EEEDE8", "#1B1A18"] },
   { id: "night", name: "夜雾", sub: "深色", dots: ["#262a30", "#a9bfae", "#e4e1dc"] },
-  { id: "sky", name: "晴空蓝白", sub: "晴蓝与云白", dots: ["#f2f8ff", "#bad9f6", "#175b99"] },
-  { id: "tea", name: "青茶", sub: "浅青与茶绿", dots: ["#f3f8f2", "#bfdace", "#21634f"] },
+  { id: "sky", name: "晴空蓝白", sub: "雾蓝底与纯白纸面", dots: ["#E6ECEF", "#FFFFFF", "#315F90"] },
+  { id: "tea", name: "青茶", sub: "青瓷底与纯白纸面", dots: ["#E7EDE7", "#FFFFFF", "#386C5B"] },
   { id: "bean", fg: "#45343f", name: "花田", sub: "粉紫油画渐变", dots: ["#f6e6e6", "#b0607e", "#45343f"], paint: true },
   { id: "mist", fg: "#2f3a46", name: "晴野", sub: "蓝黄油画渐变", dots: ["#f6f2dc", "#4f74a3", "#2f3a46"], paint: true },
   { id: "oat", fg: "#4a3438", name: "秋樱", sub: "粉色花海", dots: ["#f4dcd9", "#b5566a", "#a9b48c"], paint: true },

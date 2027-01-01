@@ -16,8 +16,8 @@ const errors = [];
 const themes = [
   { name: '浅色', id: 'su', bg: [255, 255, 255] },
   { name: '深色', id: 'night', bg: [38, 42, 48] },
-  { name: '晴空蓝白', id: 'sky', bg: [242, 248, 255], line: '#a4c3de' },
-  { name: '青茶', id: 'tea', bg: [243, 248, 242], line: '#a6c4b4' }
+  { name: '晴空蓝白', id: 'sky', bg: [255, 255, 255], shellBg: [236, 239, 243], side: [229, 235, 240], track: [207, 215, 224], line: '#CCD5DF' },
+  { name: '青茶', id: 'tea', bg: [255, 255, 255], shellBg: [237, 242, 238], side: [228, 236, 230], track: [206, 216, 210], line: '#C9D6CE' }
 ];
 const luminance = rgb => rgb.map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
 const ratio = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
@@ -100,11 +100,17 @@ try {
         window.__presetAtelier.open('suture');
       }, theme);
       assert.equal(await page.locator('#pa-root').getAttribute('data-theme'), theme.id);
+      await page.waitForTimeout(400); // 2.14.0 按钮底色有过渡动画，等它走完再读
       if (theme.line) {
         assert.equal(await page.locator('#pa-root').evaluate(root => getComputedStyle(root).getPropertyValue('--pa-line-strong').trim()), theme.line);
-        assert.deepEqual(rgb(await page.locator('.pa-sheet').evaluate(el => getComputedStyle(el).backgroundColor)), theme.bg);
       }
-      await page.waitForTimeout(400); // 2.14.0 按钮底色有过渡动画，等它走完再读
+      if (theme.shellBg) {
+        const sheet = page.locator('.pa-sheet');
+        assert.deepEqual(rgb(await sheet.evaluate(el => getComputedStyle(el).backgroundColor)), theme.bg, theme.name + ': 弹窗底色');
+        assert.equal(await sheet.evaluate(el => getComputedStyle(el, '::before').backgroundColor), 'rgba(0, 0, 0, 0)', theme.name + ': 垫层不遮挡弹窗底色');
+        assert.deepEqual(rgb(await page.locator('.pa-shell').evaluate(el => getComputedStyle(el).backgroundColor)), theme.shellBg, theme.name + ': 面板底色');
+        assert.deepEqual(rgb(await page.locator('.pa-tabs').evaluate(el => getComputedStyle(el).backgroundColor)), mobile ? theme.bg : theme.side, theme.name + ': 导航底色');
+      }
       const colors = await page.evaluate(() => {
         const root = document.getElementById('pa-root'), label = root.querySelector('.pa-tc-from .pa-inline-check'), input = label.querySelector('input');
         const cs = getComputedStyle(root), ctl = getComputedStyle(input), button = getComputedStyle(root.querySelector('.pa-sheet-actions .pa-btn-primary'));
@@ -131,6 +137,13 @@ try {
       await page.locator('.pa-item-on input').first().uncheck();
       const enabled = page.locator('.pa-review [data-g=from]');
       await enabled.uncheck();
+      if (theme.track) {
+        const track = await page.locator('.pa-item-on input:not(:checked) + i').first().evaluate(async el => {
+          await Promise.all(el.getAnimations().map(a => a.finished));
+          return getComputedStyle(el).backgroundColor;
+        });
+        assert.deepEqual(rgb(track), theme.track, theme.name + ': 关闭态开关轨道');
+      }
       const off = await enabled.evaluate(e => ({ border: getComputedStyle(e).borderColor, image: getComputedStyle(e).backgroundImage }));
       assert.ok(ratio(rgb(off.border), theme.bg) >= 3, theme.name + ': 未选边框可分辨');
       assert.equal(off.image, 'none');

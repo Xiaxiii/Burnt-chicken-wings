@@ -2137,14 +2137,16 @@ html.pa-open #pa-ball, #pa-ball[hidden] { display: none !important; }
    分组为浅灰色带；开关、按钮、输入框、卡片、弹层统一样式。颜色只取 --pa-* 变量。
    ===================================================================== */
 #pa-root[data-theme="sky"] {
-    --pa-tint:#f2f8ff; --pa-text:#192f46; --pa-thread:#175b99; --pa-em:#345878;
-    --pa-line:#d2e3f3; --pa-line-strong:#a4c3de; --pa-input-bg:#fff; --pa-warn:#a93731; --pa-ok:#206a54;
-    --pa-card:#fff; --pa-card-2:#e6f1fc; --pa-sel:#d5eaff; --pa-side:#e6f1fc; --pa-info:#175b99; --pa-sheet-bg:var(--pa-tint);
+    --pa-tint:#ECEFF3; --pa-text:#233247; --pa-thread:#315F90; --pa-em:#4E6075;
+    --pa-line:#E3E8EE; --pa-line-strong:#CCD5DF; --pa-input-bg:#FFFFFF; --pa-warn:#B0413A; --pa-ok:#2B755A;
+    --pa-on-accent:#FFFFFF; --pa-on-warn:#FFFFFF;
+    --pa-card:#FFFFFF; --pa-card-2:#EEF3F8; --pa-sel:#EEF4FB; --pa-side:#E5EBF0; --pa-info:#315F90; --pa-sheet-bg:#FFFFFF;
 }
 #pa-root[data-theme="tea"] {
-    --pa-tint:#f3f8f2; --pa-text:#203b33; --pa-thread:#21634f; --pa-em:#405d50;
-    --pa-line:#d4e3d8; --pa-line-strong:#a6c4b4; --pa-input-bg:#fff; --pa-warn:#a3392c; --pa-ok:#286642;
-    --pa-card:#fff; --pa-card-2:#e6f1e8; --pa-sel:#d6ebdf; --pa-side:#e6f1e8; --pa-info:#21634f; --pa-sheet-bg:var(--pa-tint);
+    --pa-tint:#EDF2EE; --pa-text:#2F413B; --pa-thread:#386C5B; --pa-em:#526760;
+    --pa-line:#E0E8E3; --pa-line-strong:#C9D6CE; --pa-input-bg:#FFFFFF; --pa-warn:#AE453A; --pa-ok:#2F7555;
+    --pa-on-accent:#FFFFFF; --pa-on-warn:#FFFFFF;
+    --pa-card:#FFFFFF; --pa-card-2:#EDF4F0; --pa-sel:#ECF6F1; --pa-side:#E4ECE6; --pa-info:#386C5B; --pa-sheet-bg:#FFFFFF;
 }
 #pa-root[data-theme="su"] { --pa-tint:#FFFFFF; --pa-text:#1B1A18; --pa-thread:#1B1A18; --pa-em:#3D3B37; --pa-line:#E2E0DA; --pa-line-strong:#CBC8C0; --pa-input-bg:#FFFFFF; --pa-warn:#AE2A20; --pa-ok:#1D6F45; --pa-on-accent:#FFFFFF; --pa-on-warn:#FFFFFF; --pa-card:#F4F3EF; --pa-card-2:#EAE8E2; --pa-sel:#E5EDFA; --pa-side:#F4F3EF; --pa-info:#1B58B5; }
 #pa-root[data-theme="su"] .pa-sheet-mask { background: rgba(20, 19, 17, .44); }
@@ -11246,4 +11248,96 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
       --pa-write-bottom: calc(16px / var(--pa-input-scale, 1) + mod(max(0px, var(--pa-write-room)), 1lh));
     }
   }
+}
+
+/* ==================== 晴空蓝白 & 青茶：雾灰底 + 纯白纸面卡片 ==================== */
+#pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) :is(
+    .pa-card, .pa-live, .pa-sitecard:not(.pa-srow-on), .pa-setcard, .pa-sgroup:not(.pa-sitecard), .pa-optgroup, .pa-group,
+    .pa-sheet:not(.pa-pop-rare), .pa-btn:not(.pa-btn-primary):not(.pa-btn-danger):not(.pa-btn-soft)
+) {
+    background: #FFFFFF !important;
+}
+/* 弹窗动画的垫层会盖住纸面。 */
+#pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) .pa-sheet::before {
+    background: none;
+}
+/* 激活站点同时是 .pa-sgroup，沿用站点自己的选中底色。 */
+#pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) .pa-plan-sites .pa-sitecard.pa-srow-on {
+    background: var(--card-bg) !important;
+}
+/* 壁纸模式沿用原有遮罩和半透明卡片，避免主题变量盖住图片。 */
+#pa-root:is([data-theme="sky"], [data-theme="tea"]).pa-has-bg {
+    --pa-card: color-mix(in srgb, var(--pa-tint) 58%, transparent);
+    --pa-card-2: color-mix(in srgb, var(--pa-tint) 78%, transparent);
+    --pa-sheet-bg: linear-gradient(var(--pa-bg-veil), var(--pa-bg-veil)), var(--pa-bg-img) center / cover no-repeat var(--pa-tint);
+}
+#pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]).pa-has-bg .pa-tabs {
+    background: color-mix(in srgb, var(--pa-tint) 55%, transparent) !important;
+}
+#pa-root:is([data-theme="sky"], [data-theme="tea"]).pa-has-bg .pa-editpane {
+    background: var(--pa-card-2);
+}
+@media (max-width: 999px) {
+    #pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) .pa-tabs {
+        background: #FFFFFF !important;
+    }
+}
+@media (min-width: 1000px) {
+    #pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) .pa-tabs {
+        background: var(--pa-side) !important;
+    }
+    #pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) .pa-editpane {
+        background: #FFFFFF;
+    }
+}
+#pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) .pa-seg {
+    background: color-mix(in srgb, var(--pa-text) 6%, transparent) !important;
+}
+#pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) .pa-seg button.on {
+    background: #FFFFFF !important;
+    box-shadow: 0 1px 3px rgba(24, 34, 48, 0.08) !important;
+}
+
+/* 预设页未分组条目与分组卡片对齐 */
+#pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) .pa-list > .pa-loose {
+    margin: 8px calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+    padding-inline: 0;
+    border-radius: 12px;
+    background: #FFFFFF;
+    border: 1px solid var(--pa-line);
+    overflow: hidden;
+}
+@media (min-width: 1000px) {
+    #pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) [data-page="organize"] .pa-list > .pa-loose {
+        margin-left: 20px;
+        margin-right: 20px;
+    }
+    #pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) [data-page="organize"].pa-edit-open .pa-list > .pa-loose {
+        margin-right: 12px;
+    }
+}
+#pa-root#pa-root:is([data-theme="sky"], [data-theme="tea"]):not(.pa-has-bg) .pa-list > .pa-loose > .pa-row:last-child {
+    border-bottom: 0;
+}
+
+/* 关闭态开关轨道使用中性浅灰 */
+#pa-root[data-theme="sky"] .pa-switch input:not(:checked) + i,
+#pa-root[data-theme="sky"] .pa-switch-s input:not(:checked) + i {
+    background: #CFD7E0;
+}
+#pa-root[data-theme="tea"] .pa-switch input:not(:checked) + i,
+#pa-root[data-theme="tea"] .pa-switch-s input:not(:checked) + i {
+    background: #CED8D2;
+}
+
+/* 配色页预览卡：雾灰底过渡到纯白纸面 */
+#pa-root .pa-theme[data-theme-id="sky"] {
+    background: linear-gradient(135deg, #E6ECEF 0%, #F5F8FA 55%, #FFFFFF 100%) !important;
+    color: #233247 !important;
+    border-color: #CFD8E2 !important;
+}
+#pa-root .pa-theme[data-theme-id="tea"] {
+    background: linear-gradient(135deg, #E7EDE7 0%, #F5F9F6 55%, #FFFFFF 100%) !important;
+    color: #2F413B !important;
+    border-color: #CDD9D1 !important;
 }
