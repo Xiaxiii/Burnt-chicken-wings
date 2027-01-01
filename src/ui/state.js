@@ -19,7 +19,8 @@ var DEFAULTS = {
   noPullRefresh: true,
   floatBall: false,
   autoBackup: true,
-  backupMax: 10
+  backupMax: 10,
+  favorites: []
 };
 function settings() {
   const all = ctx().extensionSettings;
@@ -30,6 +31,64 @@ function settings() {
 }
 function saveSettings() {
   ctx().saveSettingsDebounced();
+}
+var favListeners = /* @__PURE__ */ new Set();
+var favRev = 0;
+var favCache = { raw: null, rev: -1, list: [], index: null };
+function onFavoritesChange(fn) {
+  favListeners.add(fn);
+  return () => favListeners.delete(fn);
+}
+function getFavorites() {
+  const raw = settings().favorites;
+  if (favCache.raw === raw && favCache.rev === favRev) return favCache.list;
+  const list = normalizeFavoritesList(raw);
+  favCache = { raw, rev: favRev, list, index: buildFavoriteIndex(list) };
+  return list;
+}
+function getFavoriteIndex() {
+  getFavorites();
+  return favCache.index;
+}
+function saveFavorites(nextList) {
+  const norm = normalizeFavoritesList(nextList);
+  settings().favorites = norm;
+  favRev++;
+  favCache = { raw: norm, rev: favRev, list: norm, index: buildFavoriteIndex(norm) };
+  saveSettings();
+  for (const fn of favListeners) {
+    try { fn(norm); } catch (e) { console.error("[焦香鸡翅] 收藏刷新失败", e); }
+  }
+}
+function addFavoritesFromDraft(d, ids) {
+  const entries = ids.map(id => ({ id, prompt: d.prompt(id), marker: d.isMarker(id) }));
+  const res = addFavoritesToList(getFavorites(), d.name, entries, () => "fav_" + uid());
+  if (res.added) saveFavorites(res.list);
+  return res;
+}
+function removeFavoritesFromDraft(d, ids) {
+  const entries = ids.map(id => ({ id, prompt: d.prompt(id), marker: d.isMarker(id) }));
+  const res = removeFavoritesFromList(getFavorites(), d.name, entries);
+  if (res.removed) saveFavorites(res.list);
+  return res;
+}
+function removeFavoriteById(favId) {
+  const list = getFavorites();
+  const next = list.filter(x => x.id !== favId);
+  if (next.length === list.length) return false;
+  saveFavorites(next);
+  return true;
+}
+function updateFavoriteById(favId, patch) {
+  const list = getFavorites();
+  let changed = false;
+  const next = list.map(x => {
+    if (x.id !== favId) return x;
+    changed = true;
+    return normalizeFavorite({ ...x, ...patch, id: x.id });
+  }).filter(Boolean);
+  if (changed) saveFavorites(next);
+  return changed;
 }
 // 2.6.6 能展开、收起的地方记住最后一次的状态：存在设置 fold 里，按区域分开，true 展开、false 收起；没动过的用各处的默认
 function foldGet(area, key, def = false) {

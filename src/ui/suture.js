@@ -222,9 +222,9 @@ function mountSuture(page, app) {
     settings().sutureSplit = applySplit((settings().sutureSplit ?? 45) + k);
     saveSettings();
   });
-  // 来源类型：预设 / 世界书 / 文件 / 粘贴
+  // 来源类型：预设 / 收藏 / 世界书 / 正则 / 文件 / 粘贴
   // 2.12.17「正则」不再混在来源类型里，放到来源旁「⋯」的工具菜单
-  const SRC_TYPES = [["preset", "预设"], ["world", "世界书"], ["regex", "正则"], ["file", "文件"], ["paste", "粘贴"]];
+  const SRC_TYPES = [["preset", "预设"], ["fav", "收藏"], ["world", "世界书"], ["regex", "正则"], ["file", "文件"], ["paste", "粘贴"]];
   // 正则来源（选中「正则」或读入正则文件）：来源栏显示正则列表，目标锁定为预设正则
   const regexSource = () => st.srcType === "regex" || (st.srcType === "file" && st.fileKind === "regex");
   function paintSrcHead() {
@@ -245,6 +245,9 @@ function mountSuture(page, app) {
       const names = listPresets();
       if (!st.srcPreset || !names.includes(st.srcPreset)) st.srcPreset = names.find((n) => n !== focusPreset()) || names[0];
       srcPick.innerHTML = nameBtnHtml(st.srcPreset, "pa-src-name");
+    } else if (st.srcType === "fav") {
+      const n = getFavorites().length;
+      srcPick.innerHTML = n ? "" : '<span class="pa-hint pa-src-fav-hint">暂无收藏</span>';
     } else if (st.srcType === "world") {
       const names = listWorldbooks();
       if (!st.srcWorld || !names.includes(st.srcWorld)) st.srcWorld = names[0] || null;
@@ -453,7 +456,81 @@ function mountSuture(page, app) {
       }
       return;
     }
+    if (kind === "fav" && Array.isArray(srcList._favs)) {
+      const favs = srcList._favs;
+      srcStat.hidden = !favs.length;
+      if (!favs.length) return;
+      srcCnt.textContent = `共 ${favs.length} 条收藏`;
+      if (tkSync()) {
+        paintSrcTkBtn(tkSumTexts(favs.map((it) => it.content)), "全部收藏条目的 token 合计");
+        if (srcList.classList.contains("pa-tk-on")) {
+          const byId = new Map(favs.map((it) => [it.id, it]));
+          srcList.querySelectorAll(".pa-row[data-fid] > .pa-tk").forEach((x) => {
+            const it = byId.get(x.parentElement.dataset.fid);
+            if (!it || !String(it.content || "").trim()) return;
+            const t = tkFmt(tkGet(it.content));
+            if (x.textContent !== t) x.textContent = t;
+          });
+        }
+      } else {
+        paintSrcTkBtn(null, "");
+      }
+      return;
+    }
     srcStat.hidden = true;
+  }
+  function renderFavRows(top) {
+    const favs = getFavorites();
+    srcList.dataset.kind = "fav";
+    srcList._favs = favs;
+    const tk = tkSync() && tkEach();
+    srcList.classList.toggle("pa-tk-on", tk);
+    const fq = qOf("src").toLowerCase();
+    const shown = fq ? favs.filter((it) =>
+      String(it.name).toLowerCase().includes(fq) ||
+      String(it.content || "").toLowerCase().includes(fq) ||
+      String(it.fromPreset || "").toLowerCase().includes(fq)
+    ) : favs;
+    const prefix = qBar("src") + (fq ? `<div class="pa-qsum">匹配 <b>${shown.length}</b> 条（名称、来源或正文）</div>` : "");
+    const row = (it) => {
+      const key = `fav:${it.id}`;
+      const meta = [
+        it.fromPreset ? `<span>来自 ${esc(it.fromPreset)}</span>` : "",
+        it.role && it.role !== "system" && ROLE_TEXT[it.role] ? `<span>${ROLE_TEXT[it.role]}</span>` : "",
+        it.injection_position === 1 ? `<span>深度 ${esc(it.injection_depth ?? 4)}</span>` : ""
+      ].filter(Boolean).join("");
+      return `<div class="pa-row${st.picked.has(key) ? " pa-sel" : ""}" data-fid="${esc(it.id)}" tabindex="0"><span class="pa-check" aria-hidden="true"></span><span class="pa-namebox"><span class="pa-nameline"><span class="pa-name" title="${esc(it.name)}">${markText(it.name, fq)}</span></span>${meta ? `<small class="pa-meta">${meta}</small>` : ""}</span>${tk ? `<small class="pa-tk">${String(it.content || "").trim() ? tkFmt(tkGet(it.content)) : ""}</small>` : ""}<button class="pa-icon-btn pa-peek" data-act="peek" aria-label="查看或编辑" title="查看或编辑">${ICON.eye}</button></div>`;
+    };
+    const emptyText = fq ? "没有匹配的收藏条目" : "还没有收藏条目。在「整理」中长按或勾选条目，点 ⋯ →「加入收藏」即可保存常用条目";
+    const wrap = (rows) => `<div class="pa-loose" style="--n:${shown.length}">${rows || `<p class="pa-empty">${emptyText}</p>`}</div>`;
+    mountListParts(srcList, [{ items: shown, row, wrap }], { prefix, top });
+    paintSrcTk();
+  }
+  async function editFavEntry(fav, searchQuery = "") {
+    const r = await editEntrySheet(favoriteToPrompt(fav), {
+      title: "收藏条目",
+      deleteLabel: "移出收藏",
+      searchQuery,
+      hint: fav.fromPreset ? `原来自「${fav.fromPreset}」· 独立保存，修改不影响原预设。` : "独立保存，修改不影响任何预设。",
+      onDelete: async () => {
+        removeFavoriteById(fav.id);
+        st.picked.delete(`fav:${fav.id}`);
+        toast("已移出收藏");
+        return true;
+      }
+    });
+    if (!r || r === "delete") return;
+    const next = entryChanges(fav, r);
+    if (!next) return;
+    updateFavoriteById(fav.id, next);
+    const updated = getFavorites().find((x) => x.id === fav.id);
+    if (updated) {
+      const k = `fav:${fav.id}`;
+      if (st.picked.has(k)) {
+        st.picked.set(k, { name: updated.name, content: updated.content, prompt: favoriteToPrompt(updated), from: updated.fromPreset || "收藏", favId: updated.id });
+      }
+    }
+    toast("已保存", "success");
   }
   // 世界书条目列表（酒馆里的世界书和世界书文件共用）。
   // 2.11.34 列表块按 --n 预估高度（content-visibility），世界书这里以前没写，重画时高度先按一行算，点选条目后列表跳回顶部
@@ -509,11 +586,13 @@ function mountSuture(page, app) {
       const sel = new Set(d.order.map((o) => o.identifier).filter((id) => st.picked.has(keyOf(id))));
       const tk = tkSync() && tkEach();
       srcList.classList.toggle("pa-tk-on", tk);
-      mountDraftList(srcList, d, { mode: "source", selected: sel, collapsed: st.srcCollapsed, query: qOf("src"), searchBody: st.srcBody, tk }, qBar("src"), top);
+      mountDraftList(srcList, d, { mode: "source", selected: sel, collapsed: st.srcCollapsed, query: qOf("src"), searchBody: st.srcBody, tk, favIndex: getFavoriteIndex() }, qBar("src"), top);
       srcList.dataset.kind = "draft";
       srcList._draft = d;
       srcList._keyOf = keyOf;
       paintSrcTk();
+    } else if (st.srcType === "fav") {
+      renderFavRows(top);
     } else if (st.srcType === "file" && st.fileKind === "world") {
       renderWorldRows(st.fileWorld.items, `世界书文件 ${st.fileWorld.name}`, top);
     } else if (st.srcType === "world") {
@@ -568,6 +647,16 @@ function mountSuture(page, app) {
       return;
     }
     const peekBtn = e.target.closest("[data-act=peek]");
+    if (kind === "fav") {
+      const r = e.target.closest("[data-fid]");
+      if (!r) return;
+      const fav = srcList._favs?.find((x) => x.id === r.dataset.fid);
+      if (!fav) return;
+      if (peekBtn) return editFavEntry(fav, qOf("src"));
+      const key = `fav:${fav.id}`;
+      st.picked.has(key) ? st.picked.delete(key) : st.picked.set(key, { name: fav.name, content: fav.content, prompt: favoriteToPrompt(fav), from: fav.fromPreset || "收藏", favId: fav.id });
+      return paintPicked();
+    }
     if (kind === "world") {
       const r = e.target.closest("[data-wid]");
       if (!r) return;
@@ -611,7 +700,9 @@ function mountSuture(page, app) {
   function paintPicked() {
     flushPendingList(srcList);
     const d = srcList._draft;
-    if (srcList.dataset.kind === "world") {
+    if (srcList.dataset.kind === "fav") {
+      for (const r of srcList.querySelectorAll(".pa-row[data-fid]")) r.classList.toggle("pa-sel", st.picked.has(`fav:${r.dataset.fid}`));
+    } else if (srcList.dataset.kind === "world") {
       for (const r of srcList.querySelectorAll(".pa-row[data-wid]")) r.classList.toggle("pa-sel", st.picked.has(r.dataset.wid));
     } else if (srcList.dataset.kind === "draft" && d) {
       for (const r of srcList.querySelectorAll(".pa-row[data-id]")) r.classList.toggle("pa-sel", st.picked.has(srcList._keyOf(r.dataset.id)));
@@ -795,7 +886,8 @@ function mountSuture(page, app) {
     const top = dstList.firstElementChild ? dstList.scrollTop : 0;
     dstList.classList.add("pa-placing");
     const dstQuick = st.newName || qOf("dst") ? "" : topChip(st.marker, d);
-    mountDraftList(dstList, d, { mode: "target", place: true, inside: !st.newName, collapsed: st.dstCollapsed, marker: st.newName ? null : st.marker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody }, qBar("dst") + dstQuick, top);
+    mountDraftList(dstList, d, { mode: "target", place: true, inside: !st.newName, collapsed: st.dstCollapsed, marker: st.newName ? null : st.marker, markLabel: "缝合位置", highlight: st.highlight || void 0, query: qOf("dst"), searchBody: st.dstBody, favIndex: getFavoriteIndex() }, qBar("dst") + dstQuick, top);
+    dstList._draft = d;
     bar.hidden = !!st.newName;
     ngbar.hidden = !st.newName;
     // 2.18.0 底部胶囊内联命名 + 上方点选位置
@@ -900,7 +992,7 @@ function mountSuture(page, app) {
   // 2.12.17 搜的词只在面板开着时记着（切页签回来还在），关掉面板就清空，不再隔天还悄悄筛着列表
   if (settings().sutureQuery) { delete settings().sutureQuery; saveSettings(); }
   const qStore = () => sutureQueryMem;
-  const qKey = (side) => side === "src" ? (st.srcType === "world" ? "qSrcWb" : "qSrc") : (st.dstType === "world" ? "qDstWb" : "qDst");
+  const qKey = (side) => side === "src" ? (st.srcType === "world" ? "qSrcWb" : st.srcType === "fav" ? "qSrcFav" : "qSrc") : (st.dstType === "world" ? "qDstWb" : "qDst");
   const qOf = (side) => String(qStore()[qKey(side)] || "").trim();
   const qRow = (side) => page.querySelector(`.pa-qrow[data-qside="${side}"]`);
   const qOpen = { src: false, dst: false };
@@ -1263,7 +1355,10 @@ function mountSuture(page, app) {
     if (a === "picked") return pickedSheet();
     if (a === "srcsearch") return searchSrc();
     if (a === "dstsearch") return searchDst();
-    if (a === "srctype") return setSrcType(await pickName({ title: "从哪里缝", current: st.srcType, search: false, items: SRC_TYPES.map(([k, l]) => ({ value: k, label: l, sub: { file: "预设、世界书或正则" }[k] || "" })) }));
+    if (a === "srctype") {
+      const favN = getFavorites().length;
+      return setSrcType(await pickName({ title: "从哪里缝", current: st.srcType, search: false, items: SRC_TYPES.map(([k, l]) => ({ value: k, label: l, sub: { fav: favN ? `${favN} 条` : "常用条目快照", file: "预设、世界书或正则" }[k] || "" })) }));
+    }
     if (a === "dsttype") return setDstType(await pickName({ title: "缝到哪里", current: st.dstType, search: false, items: st.srcType === "regex" ? [{ value: "preset", label: "预设正则" }] : [{ value: "preset", label: "预设" }, { value: "world", label: "世界书" }] }));
     if (a === "srcmenu") {
       // 2.6.1 缝合正则移到来源类型「正则」；预设文件里的正则从这里缝
@@ -2062,6 +2157,35 @@ function mountSuture(page, app) {
     if (kind !== "status" && name === focusPreset() && draftViewVisible(page) && st.dstType === "preset") renderDst();
   });
   const offTk = tkSubscribe(() => { if (draftViewVisible(page)) paintSrcTk(); });
+  const paintDraftFavs = (box, d) => {
+    if (!d) return;
+    const idx = getFavoriteIndex();
+    d.withReadIndex(() => {
+      for (const row of box.querySelectorAll(".pa-row[data-id]")) {
+        const id = row.dataset.id;
+        row.classList.toggle("pa-fav", !d.isMarker(id) && isFavoriteEntry(idx, d.name, id, d.prompt(id)));
+      }
+    });
+  };
+  const offFav = onFavoritesChange((favs) => {
+    const alive = new Set(favs.map((x) => `fav:${x.id}`));
+    let pruned = false;
+    for (const k of [...st.picked.keys()]) {
+      if (k.startsWith("fav:") && !alive.has(k)) { st.picked.delete(k); pruned = true; }
+    }
+    if (!draftViewVisible(page)) {
+      if (pruned) renderBar();
+      return;
+    }
+    if (st.srcType === "fav") {
+      renderSrcPick();
+      renderSrc();
+    } else if (srcList.dataset.kind === "draft") {
+      paintDraftFavs(srcList, srcList._draft);
+      if (pruned) renderBar();
+    }
+    if (st.dstType === "preset" && dstList._draft) paintDraftFavs(dstList, dstList._draft);
+  });
   return {
     toggleLayout() {
       settings().sutureLayout = layout() === "switch" ? "split" : "switch";
@@ -2095,6 +2219,7 @@ function mountSuture(page, app) {
       cancelPendingList(dstList);
       off();
       offTk();
+      offFav();
     }
   };
 }

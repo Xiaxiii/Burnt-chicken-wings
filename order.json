@@ -8,6 +8,7 @@
  "core/model.js",
  "core/regex.js",
  "core/scheme-world.js",
+ "core/favorites.js",
  "ui/state.js",
  "core/macros.js",
  "core/cot.js",

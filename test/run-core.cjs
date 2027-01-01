@@ -811,3 +811,4 @@ require("./scheme-world-core.cjs");
 require("./scheme-world-runtime.cjs");
 
 require("./preset-diff-core.cjs");
+require("./favorites-core.cjs");

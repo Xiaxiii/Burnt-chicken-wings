@@ -139,7 +139,7 @@ function entryForm(p, { marker = false, promptOnly = false, hint = "", searchQue
 // 编辑条目弹窗（整理页、缝合页共用）。输入时不保存；点「保存」才写入，点「取消」或 ✕ 不改动
 // 2.12.17 onDelete：关窗前确认并删除，返回 true 才关窗（确认框点「取消」时窗口和内容都在）；
 // onCopy(填的值)：把现在填的内容另存一条，返回 "copy"；focusName：打开时光标放进名称框（新建条目）
-async function editEntrySheet(p, { marker = false, promptOnly = false, hint = "", title = "编辑条目", onDelete = null, onCopy = null, focusName = false, searchQuery = "" } = {}) {
+async function editEntrySheet(p, { marker = false, promptOnly = false, hint = "", title = "编辑条目", deleteLabel = "删除", onDelete = null, onCopy = null, focusName = false, searchQuery = "" } = {}) {
   const f = entryForm(p, { marker, promptOnly, hint, searchQuery });
   return sheet({
     title, body: f.body, wide: true, noFocus: true, guardDirty: true,
@@ -151,7 +151,7 @@ async function editEntrySheet(p, { marker = false, promptOnly = false, hint = ""
       if (focusName) setTimeout(() => { const n = w.querySelector("[data-f=name]"); if (softFocus(n)) n.select(); }, 60);
     },
     actions: [
-      ...onDelete ? [{ label: "删除", kind: "danger-soft", value: "delete", holdDelete: true, validate: async () => !!await onDelete() }] : [],
+      ...onDelete ? [{ label: deleteLabel, kind: "danger-soft", value: "delete", holdDelete: true, validate: async () => !!await onDelete() }] : [],
       ...onCopy ? [{ label: "复制", value: "copy", validate: async () => !!await onCopy(f.read()) }] : [],
       { label: "取消", value: null }, { label: "保存", kind: "primary", value: f.read }
     ]
@@ -326,12 +326,12 @@ function mountOrganize(page) {
     const selection = JSON.stringify([...st.selected]);
     const view = JSON.stringify([
       currentPresetName(), placing, st.mode, st.query, st.searchBody, [...st.collapsed], [...st.highlight],
-      tk, dupBanner.length, repairBanner.length, settings().mirrorIgnore?.[d.name] === true, settings().cotManual?.[d.name] || null
+      tk, dupBanner.length, repairBanner.length, settings().mirrorIgnore?.[d.name] === true, settings().cotManual?.[d.name] || null, favRev
     ]);
     if (st.listSig?.draft !== draftId(d) || st.listSig.rev !== d.rev || st.listSig.view !== view || st.listSig.selection !== selection || !list.firstElementChild) {
       const top = list.firstElementChild ? list.scrollTop : 0;
       st.listSig = { draft: draftId(d), rev: d.rev, view, selection };
-      mountDraftList(list, d, { mode: "organize", editing: () => pane.id, place: placing, inside: st.mode !== "newgroup", selected: (st.mode === "newgroup" || st.mode === "newentry") ? void 0 : st.selected, collapsed: st.collapsed, query: st.query, searchBody: st.searchBody, highlight: st.highlight, tk }, dupBanner + repairBanner, top);
+      mountDraftList(list, d, { mode: "organize", editing: () => pane.id, place: placing, inside: st.mode !== "newgroup", selected: (st.mode === "newgroup" || st.mode === "newentry") ? void 0 : st.selected, collapsed: st.collapsed, query: st.query, searchBody: st.searchBody, highlight: st.highlight, tk, favIndex: getFavoriteIndex() }, dupBanner + repairBanner, top);
       readyTris(list);
     }
     list.classList.toggle("pa-tk-on", tk);
@@ -889,8 +889,13 @@ function mountOrganize(page) {
       return paintSel();
     }
     if (a === "more") {
+      const d = draft();
+      const favable = ids.filter((id) => !d.isMarker(id));
+      const favIdx = favable.length ? getFavoriteIndex() : null;
+      const allFav = favable.length > 0 && favable.every((id) => isFavoriteEntry(favIdx, d.name, id, d.prompt(id)));
       const moreItems = [
         { label: "复制", value: "copy" },
+        ...(favable.length ? [{ label: allFav ? "取消收藏" : "加入收藏", value: allFav ? "unfav" : "fav" }] : []),
         { label: "移入分组", value: "intogroup" },
         { label: "移出分组", value: "ungroup" },
         { label: "按变量名排序", value: "sorttags" }
@@ -907,6 +912,26 @@ function mountOrganize(page) {
     const d = draft();
     const ids = ordered();
     if (a === "batchRename") return batchRename(d, ids);
+    if (a === "fav" || a === "unfav") {
+      const favable = ids.filter((id) => !d.isMarker(id));
+      if (!favable.length) return toast("系统位置条目不能收藏", "warning");
+      if (a === "fav") {
+        const res = addFavoritesFromDraft(d, favable);
+        st.selected.clear();
+        st.sorting = false;
+        paintSel();
+        if (res.added && res.skipped) toast(`已收藏 ${res.added} 条（${res.skipped} 条已在收藏中）`, "success");
+        else if (res.added) toast(`已收藏 ${res.added} 条，可在「缝合 → 收藏」选用`, "success");
+        else toast("所选条目已在收藏中");
+      } else {
+        const res = removeFavoritesFromDraft(d, favable);
+        st.selected.clear();
+        st.sorting = false;
+        paintSel();
+        toast(res.removed ? `已取消收藏 ${res.removed} 条` : "未找到对应的收藏记录");
+      }
+      return;
+    }
     if (a === "newgroup") {
       const name = await new Promise((resolve) => {
         cancelGroupName?.();
@@ -1492,7 +1517,7 @@ function mountOrganize(page) {
       const region = cotRegion(d);
       if (region.size !== prevCotSig.size) return false;
       for (const member of region) if (!prevCotSig.has(member)) return false;
-      const opts = { mode: "organize", selected: st.selected, highlight: st.highlight, tk: list.classList.contains("pa-tk-on"), region };
+      const opts = { mode: "organize", selected: st.selected, highlight: st.highlight, tk: list.classList.contains("pa-tk-on"), region, favIndex: getFavoriteIndex() };
       const ctx = listRowContext(d, opts);
       const row = el(renderListRow(d, id, opts, ctx));
       for (const cls of ["pa-sel", "pa-editing"]) row.classList.toggle(cls, oldRow.classList.contains(cls));
@@ -1508,6 +1533,18 @@ function mountOrganize(page) {
       if (pane.id === id && pane.preset === d.name) paneEl.querySelector(".pa-editpane-head b").textContent = d.prompt(id).name || id;
       return true;
     });
+  }
+  function paintFavs() {
+    let d;
+    try { d = draft(); } catch { return; }
+    const idx = getFavoriteIndex();
+    d.withReadIndex(() => {
+      for (const row of list.querySelectorAll(".pa-row[data-id]")) {
+        const id = row.dataset.id;
+        row.classList.toggle("pa-fav", !d.isMarker(id) && isFavoriteEntry(idx, d.name, id, d.prompt(id)));
+      }
+    });
+    if (st.listSig?.draft === draftId(d)) st.listSig.view = "";
   }
   function patchSwitch(p) {
     flushPendingList(list);
@@ -1564,6 +1601,10 @@ function mountOrganize(page) {
       }
     }
   });
+  const offFav = onFavoritesChange(() => {
+    if (draftViewVisible(page)) paintFavs();
+    else if (st.listSig) st.listSig.view = "";
+  });
   return { render, destroy() {
     clearTimeout(highlightTimer);
     cancelPress();
@@ -1571,6 +1612,7 @@ function mountOrganize(page) {
     cancelPendingList(list);
     off();
     offTk();
+    offFav();
   }, tkToggle, tkRepaint, focusIds: (ids) => {
     flushPendingList(list);
     const d = draft();

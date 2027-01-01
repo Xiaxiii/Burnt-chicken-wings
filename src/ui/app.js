@@ -701,6 +701,7 @@ function open(tab, sub) {
   dropClean();
   setFocusPreset(currentPresetName());
   if (!visible || rootEl2.dataset.theme !== effectiveTheme()) applyTheme(rootEl2);
+  else syncTextGuard(rootEl2);
   rootEl2.hidden = false;
   if (!visible) syncViewport(true);
   document.documentElement.classList.add("pa-open");

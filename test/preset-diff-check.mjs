@@ -44,8 +44,8 @@ try {
         : "首段相同\n  东边新文\n共有的中间段\n晚上好\n<img onerror=alert(1)>"),
         p("shape","外壳",legacy ? "旧文字" : "{{addvar::风格::新文字}}"),
         p("long","长文", "中".repeat(4200) + (legacy ? "旧" : "新") + "\n相同\n" + (legacy ? "短旧" : "短新")));
-      if (legacy) for (let i=0;i<6;i++) prompts.push(p("m"+i,"附加"+i, i === 0 ? "显示 <status>状态</status>" : "独有段落"+i));
-      else prompts.push(p("added","新增规则","新功能"));
+      if (legacy) for (let i=0;i<6;i++) prompts.push(p("m"+i,"附加"+i, i === 0 ? "显示 <status>状态</status>" : i === 4 ? "<guide>保持第三人称视角与细节描写</guide>" : "独有段落"+i));
+      else prompts.push(p("added","新增规则","<guide>保持第三人称视角与细节描写</guide>\n额外补充新功能"));
       const groups = [{id:"a",name:"风格",enabled:false},{id:"b",name:"写作"},{id:"c",name:"附录"}];
       const info = Object.fromEntries(prompts.map(o => [o.identifier,{ groupId:o.identifier.startsWith("k") || o.identifier === "chatHistory" ? "a" : o.identifier.startsWith("m") ? "c" : "b" }]));
       const extensions = {custom:{unknown:false},baibaiToolkit:{presetPromptGroups:{groups:legacy ? groups : groups.slice(0,2),prompts:info}}};
@@ -95,7 +95,13 @@ try {
   await diff.locator("[type=search]").fill("");
   await diff.locator("[data-only]").uncheck();
   await diff.locator("[data-tab=all]").click();
-  await quick(); await count(10);
+  // 快速迁移里的跳过提示行可直达本次跳过的待核对，返回后保留勾选并重算
+  await pd("quick").click();
+  await top().locator("[data-qskip]").click();
+  assert.match(await top().innerText(), /待核对 3 条/);
+  await top().getByText("返回对比").click();
+  assert.ok(await top().locator('input[name="same"]').isChecked());
+  await primary(); await count(10);
   assert.equal(await diff.locator(".pa-pdiff-row").count(),0);
   assert.match(await pd("checks").innerText(),/待核对 3/);
   console.log("✓ 1 横竖屏、折叠组、组合筛选和快速迁移");
@@ -124,12 +130,13 @@ try {
   console.log("✓ 2 核对、撤销和位置选择");
   await head("写作").click();
   await expand("正文试读");
-  const text = row("正文试读"), oldRadio = text.locator("[data-version=old]"), newRadio = text.locator("[data-version=new]");
+  const text = row("正文试读"), oldRadio = text.locator("[data-version=old]:visible").first(), newRadio = text.locator("[data-version=new]:visible").first();
   assert.equal(await text.locator("img").count(),0);
   assert.equal(await text.locator(".pa-pdiff-same:visible").count(),3);
   assert.equal(await newRadio.getAttribute("aria-checked"),"true");
   assert.equal(await text.locator(".pa-pdiff-text").first().evaluate(e=>getComputedStyle(e).userSelect),"text");
   await newRadio.press("ArrowLeft"); await count(11);
+  assert.equal(await oldRadio.getAttribute("aria-checked"),"true");
   await oldRadio.press("ArrowRight"); await count(10);
   await oldRadio.evaluate(b => {
     const start = b.closest("article").querySelector(".pa-pdiff-text");
@@ -151,14 +158,14 @@ try {
     box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top + 500;
   });
   await page.waitForFunction(() => {
-    const box = document.querySelector(".pa-pdiff-scroll"), bar = box.querySelector(".pa-pdiff-sticky");
-    return Math.abs(bar.getBoundingClientRect().top - box.getBoundingClientRect().top) < 1;
+    const box = document.querySelector(".pa-pdiff-scroll"), bar = box.querySelector(".pa-pdiff-colhead");
+    return bar && Math.abs(bar.getBoundingClientRect().top - box.getBoundingClientRect().top) < 2;
   });
   await longRow.locator("[data-pd=collapse]").click();
   assert.ok(await longRow.evaluate(el => el.getBoundingClientRect().top >= el.closest(".pa-pdiff-scroll").getBoundingClientRect().top - 8));
   await expand("外壳");
   assert.match(await row("外壳").innerText(),/变量『风格』/);
-  await row("外壳").locator("[data-version=old]").click();
+  await row("外壳").locator("[data-version=old]:visible").first().click();
   await action("外壳").click();
   await count(11);
   assert.equal(saved.length,0);

@@ -107,3 +107,35 @@ check("空分组和预设首尾定位，位置与预览选项也可单步撤销"
   s.undo();
   assert.equal(s.changed.size,0);
 });
+check("疑似合并支持去宏非通用标签、3-gram 重合率与单步仅改候选开关", () => {
+  const a = draft([
+    p("m_tag", "动机检查", "{{getvar::x}}<motivation>每次行动前检查角色动机与立场，避免无故顺从。</motivation>"),
+    p("m_gram", "叙事节奏", "当角色进入陌生场景时先描写光线温度与气味，再通过微动作与停顿推进对白，不要直接总结情绪或心理活动。"),
+  ]);
+  const b = draft([
+    p("n_tag", "行动逻辑", "<motivation>每次行动前检查角色动机与立场，严禁无故顺从。</motivation>\n补充因果推演规则。"),
+    p("n_gram", "场景与节奏总规", "当角色进入陌生场景时先描写光线温度与气味，再通过微动作与停顿推进对白，禁止直接总结情绪或心理活动；对话之间留出呼吸停顿。"),
+  ], ["n_tag"]);
+  const m = buildPresetDiff(a, b);
+  assert.equal(m.rows[0].review, "疑似合并");
+  assert.equal(m.rows[0].candidates[0].id, "n_tag");
+  assert.equal(m.rows[1].review, "疑似合并");
+  assert.equal(m.rows[1].candidates[0].id, "n_gram");
+  const s = presetDiffState();
+  const target = m.rows[0].targets[0];
+  s.decideToggleTarget(m.rows[0], target, true);
+  assert.equal(s.reviews.get(m.rows[0].id), "toggle");
+  assert.equal(s.switches.get(target.id), true);
+  assert.equal(s.changed.size, 1);
+  // 核对页内「撤销决定」同步还原候选开关
+  s.decide(m.rows[0], undefined);
+  assert.equal(s.reviews.has(m.rows[0].id), false);
+  assert.equal(s.switches.has(target.id), false);
+  assert.equal(s.changed.size, 0);
+  // 顶栏单步撤销也可完整还原
+  s.decideToggleTarget(m.rows[0], target, true);
+  s.undo();
+  assert.equal(s.reviews.has(m.rows[0].id), false);
+  assert.equal(s.switches.has(target.id), false);
+});
+

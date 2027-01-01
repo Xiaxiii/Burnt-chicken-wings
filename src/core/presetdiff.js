@@ -93,6 +93,48 @@ function buildPresetDiff(oldDraft, baseNewDraft) {
     else if (!neu.entries.length) r.anchor = { at: "top" };
   }
   for (const b of neu.entries) if (!byNew.has(b)) add(null, b);
+  const GENERIC_TAGS = new Set(["div", "span", "p", "b", "i", "u", "s", "em", "strong", "br", "hr", "ul", "ol", "li", "pre", "code", "rule", "rules", "prompt", "prompts", "system", "text", "content", "note", "notes", "section", "item", "block", "info", "data", "output", "input", "format", "style", "cot", "thinking", "thought", "details", "summary", "blockquote", "h1", "h2", "h3", "h4"]);
+  const stripMacros = s => String(s || "").replace(/\{\{[\s\S]*?\}\}/g, "").replace(/\s+/g, "");
+  const extractTags = s => {
+    const out = new Set();
+    const t = String(s || "").replace(/\{\{[\s\S]*?\}\}/g, "");
+    for (const m of t.matchAll(/<([a-zA-Z][\w:-]{1,32})(?:\s[^>]*)?>[\s\S]*?<\/\1>/g)) {
+      const tag = m[1].toLowerCase();
+      if (!GENERIC_TAGS.has(tag)) out.add(tag);
+    }
+    return out;
+  };
+  const grams3 = s => {
+    const cap = s.length > 900 ? s.slice(0, 900) : s;
+    const set = new Set();
+    for (let k = 0; k + 3 <= cap.length; k++) set.add(cap.slice(k, k + 3));
+    return set;
+  };
+  const mergePool = neu.entries.filter(e => {
+    if (e.marker) return false;
+    const row = byNew.get(e);
+    return !row || row.kind === "new" || row.body;
+  }).map(e => {
+    const stripped = stripMacros(e.content);
+    return { e, stripped, tags: stripped.length >= 8 ? extractTags(e.content) : null, grams: stripped.length >= 30 ? grams3(stripped) : null };
+  });
+  // 大预设下先用标签与步进 3-gram 倒排快速缩小候选，避免 O(N^2) 扫描。
+  const byTag = new Map(), byGram = new Map();
+  for (const cand of mergePool) {
+    if (cand.tags) for (const tag of cand.tags) {
+      if (!byTag.has(tag)) byTag.set(tag, []);
+      byTag.get(tag).push(cand);
+    }
+    if (cand.grams) {
+      let stepIdx = 0;
+      for (const g of cand.grams) {
+        if ((stepIdx++ & 3) !== 0) continue;
+        let list = byGram.get(g);
+        if (!list) { list = []; byGram.set(g, list); }
+        if (list.length < 24) list.push(cand);
+      }
+    }
+  }
   let next = null;
   for (let i = rows.length - 1; i >= 0; i--) {
     const r = rows[i];
@@ -105,12 +147,43 @@ function buildPresetDiff(oldDraft, baseNewDraft) {
     if (same) {
       r.review = "对应不唯一";
       r.candidates = same;
-    } else if (a.norm.length >= 4) {
-      const hits = neu.entries.filter(e => !e.marker && e.norm.length > a.norm.length && e.norm.includes(a.norm));
-      if (hits.length) {
+    } else if ((a.on || a.record) && a.norm.length >= 4 && mergePool.length) {
+      const aStripped = stripMacros(a.content);
+      const aTags = aStripped.length >= 8 ? extractTags(a.content) : null;
+      const aGrams = aStripped.length >= 30 ? grams3(aStripped) : null;
+      let shortlist = mergePool;
+      if (mergePool.length > 40) {
+        const hitCounts = new Map();
+        if (aTags) for (const tag of aTags) for (const c of byTag.get(tag) || []) hitCounts.set(c, (hitCounts.get(c) || 0) + 100);
+        if (aGrams) {
+          for (const g of aGrams) for (const c of byGram.get(g) || []) hitCounts.set(c, (hitCounts.get(c) || 0) + 1);
+        } else {
+          for (const c of mergePool) if (c.e.norm.length > a.norm.length && c.e.norm.includes(a.norm)) hitCounts.set(c, 100);
+        }
+        shortlist = [...hitCounts.entries()].sort((x, y) => y[1] - x[1]).slice(0, 12).map(x => x[0]);
+      }
+      const scored = [];
+      for (const cand of shortlist) {
+        let score = 0;
+        if (cand.e.norm.length > a.norm.length && cand.e.norm.includes(a.norm)) {
+          score = 2;
+        } else if (aTags && cand.tags && aTags.size && cand.tags.size) {
+          for (const tag of aTags) if (cand.tags.has(tag)) { score = 1.5; break; }
+        }
+        if (!score && aGrams && cand.grams && aGrams.size >= 28) {
+          let hit = 0;
+          for (const g of aGrams) if (cand.grams.has(g)) hit++;
+          const rate = hit / aGrams.size;
+          if (rate >= 0.35 && hit + 2 >= 30) score = rate;
+        }
+        if (score > 0) scored.push({ e: cand.e, score });
+      }
+      if (scored.length) {
+        scored.sort((x, y) => y.score - x.score);
+        const hits = scored.slice(0, 3).map(x => x.e);
         r.review = "疑似合并";
         r.candidates = hits;
-        r.targets = hits.map(hit => byNew.get(hit));
+        r.targets = hits.map(hit => byNew.get(hit)).filter(Boolean);
         for (const target of r.targets) (target.related ||= []).push(r);
       }
     }
@@ -123,7 +196,7 @@ function buildPresetDiff(oldDraft, baseNewDraft) {
 // 只记变更前的值。一条操作可以改好几行，也可以同时更改搬入和核对决定。
 function presetDiffState() {
   const switches = new Map(), bodies = new Map(), moves = new Map(), reviews = new Map(), undoStack = [];
-  const positions = new Map(), options = new Map();
+  const positions = new Map(), options = new Map(), reviewToggles = new Map();
   const changed = new Set();
   function sync(id) {
     if (switches.has(id) || bodies.has(id) || moves.has(id)) changed.add(id);
@@ -165,8 +238,25 @@ function presetDiffState() {
   function decide(r, decision, marker = positions.get(r.id) || r.anchor) {
     return step(set => {
       if (r.review) set(reviews, r.id, decision);
+      const prevToggle = reviewToggles.get(r.id);
+      if (prevToggle && decision !== "toggle") {
+        set(reviewToggles, r.id, undefined);
+        set(switches, prevToggle.targetId, prevToggle.prevSwitch);
+      }
       if (!decision) for (const target of r.targets || []) set(bodies, target.id, undefined);
       set(moves, r.id, decision === "move" ? marker : undefined);
+    });
+  }
+  // 疑似合并「仅改候选开关」：一步切换目标候选条目开关并将当前核对项标为已处理，单步撤销或撤销决定同时还原。
+  function decideToggleTarget(r, target, on) {
+    return step(set => {
+      if (r.review) set(reviews, r.id, "toggle");
+      set(moves, r.id, undefined);
+      if (target?.b) {
+        const nextVal = on === target.b.on ? undefined : on;
+        if (!reviewToggles.has(r.id)) set(reviewToggles, r.id, { targetId: target.id, prevSwitch: switches.get(target.id) });
+        set(switches, target.id, nextVal);
+      }
     });
   }
   function quick(rows, { same = true, moved = true, different = false } = {}) {
@@ -178,7 +268,7 @@ function presetDiffState() {
       }
     });
   }
-  return { switches, bodies, moves, reviews, positions, options, undoStack, changed, undo, toggle, body, decide, place, option, quick };
+  return { switches, bodies, moves, reviews, positions, options, undoStack, changed, undo, toggle, body, decide, decideToggleTarget, place, option, quick };
 }
 
 function presetDiffShape(r) {

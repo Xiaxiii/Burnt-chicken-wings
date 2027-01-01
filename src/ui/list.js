@@ -73,17 +73,18 @@ function listRowContext(draft, o) {
   const enabledMap = new Map(draft.order.map((x) => [x.identifier, x.enabled !== false]));
   return {
     q, sel, place, showSwitch, showTk, m, mark, hits, shapes, nameHits, bodyHits, enabledMap,
-    manual: draft.cotManual || {}, region: o.region
+    manual: draft.cotManual || {}, region: o.region, favIndex: o.favIndex || null
   };
 }
 function renderListRow(draft, id, o, ctx = listRowContext(draft, o)) {
-  const { q, sel, showSwitch, showTk, m, mark, hits, shapes, enabledMap } = ctx;
+  const { q, sel, showSwitch, showTk, m, mark, hits, shapes, enabledMap, favIndex } = ctx;
   if (q && !hits.has(id)) return "";
   const p = draft.prompt(id);
   const name = p?.name || id;
   const on = enabledMap.get(id);
   const marker = draft.isMarker(id);
   const empty = !String(p?.content || "").trim();
+  const fav = !marker && favIndex && typeof isFavoriteEntry === "function" && isFavoriteEntry(favIndex, draft.name, id, p);
   let badge = "";
   if (o.badge) badge = o.badge(id);
   else if (!marker && !empty) {
@@ -97,7 +98,7 @@ function renderListRow(draft, id, o, ctx = listRowContext(draft, o)) {
   const meta = marker || empty && !marker ? "" : `${p?.role && p.role !== "system" && ROLE_TEXT[p.role] ? `<span>${ROLE_TEXT[p.role]}</span>` : ""}${p?.injection_position === 1 ? `<span>深度 ${esc(p.injection_depth ?? 4)}</span>` : ""}`;
   const at = m?.at === "row" && m.id === id;
   const hl = (o.highlight?.has(id) ? " pa-flash" : "") + (o.editing?.() === id ? " pa-editing" : "");
-  return `<div class="pa-row${at ? " pa-at" : ""}${sel.has(id) ? " pa-sel" : ""}${on ? "" : " pa-off"}${empty && !marker ? " pa-sep" : ""}${hl}" data-id="${esc(id)}" tabindex="0">
+  return `<div class="pa-row${at ? " pa-at" : ""}${sel.has(id) ? " pa-sel" : ""}${on ? "" : " pa-off"}${empty && !marker ? " pa-sep" : ""}${fav ? " pa-fav" : ""}${hl}" data-id="${esc(id)}" tabindex="0">
             <span class="pa-check" aria-hidden="true"></span>
             <span class="pa-namebox"><span class="pa-nameline"><span class="pa-name" title="${esc(name)}">${hits.get(id)?.body ? esc(name) : markText(name, q)}</span>${badge ? `<span class="pa-badges">${badge}</span>` : ""}</span>${hits.get(id)?.body ? `<small class="pa-hitline">正文：${hits.get(id).snip}</small>` : ""}${meta ? `<small class="pa-meta">${meta}</small>` : ""}</span>
             ${showTk ? `<small class="pa-tk">${marker || empty ? "" : tkFmt(tkOfEntry(draft, id))}</small>` : ""}

@@ -155,14 +155,18 @@ function effectiveTheme() {
   if (!(followSystem && systemDark())) return theme;
   return "night";
 }
-function applyTheme(root, overrideId) {
+function syncTextGuard(root) {
   if (!root) return;
-  watchTheme(root);
   root.classList.remove("pa-guard");
   if (hostForcesText(root)) {
     guardRules();
     root.classList.add("pa-guard");
   }
+}
+function applyTheme(root, overrideId) {
+  if (!root) return;
+  watchTheme(root);
+  syncTextGuard(root);
   const id = overrideId || effectiveTheme();
   root.dataset.theme = id;
   applyFontSize(root);
