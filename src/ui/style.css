@@ -1798,8 +1798,8 @@ html.pa-open #toast-container > .toast { cursor: pointer; }
 #pa-root .pa-typebtn { flex: none; background: var(--pa-card-2); border-color: transparent; padding: 0 8px; }
 #pa-root .pa-picker { flex: 1 1 200px; }
 #pa-root .pa-picker .pa-namebtn { flex: 1 1 auto; }
-#pa-root .pa-npick { display: grid; gap: 8px; }
-#pa-root .pa-npick-list { display: grid; gap: 4px; max-height: min(56vh, 480px); overflow-y: auto; overscroll-behavior: contain; }
+#pa-root .pa-npick { display: grid; gap: 8px; min-width: 0; }
+#pa-root .pa-npick-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: min(56vh, 480px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 #pa-root .pa-npick-item { display: flex; align-items: baseline; gap: 8px; text-align: left; padding: 8px 10px; min-height: 38px; border: 1px solid var(--pa-line); border-radius: 8px; background: var(--pa-card); color: var(--pa-text); cursor: pointer; }
 #pa-root .pa-npick-item span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 #pa-root .pa-npick-item small { flex: none; color: var(--pa-dim); font-size: var(--pa-fs-s); }
@@ -11462,7 +11462,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   padding: 0 var(--pd-edge); background: var(--pd-chrome); border-bottom: 1px solid var(--pa-line);
 }
 #pa-root .pa-pdiff-tabs {
-  display: flex; align-items: stretch; gap: 2px; overflow-x: auto; scrollbar-width: none;
+  display: flex; align-items: stretch; justify-content: flex-start; gap: 4px; overflow-x: auto; scrollbar-width: none;
 }
 #pa-root .pa-pdiff-tabs::-webkit-scrollbar { display: none; }
 #pa-root .pa-pdiff-tabs button {
@@ -11476,14 +11476,23 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 #pa-root .pa-pdiff-filter {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 0; font-size: var(--pa-fs-c);
 }
-#pa-root .pa-pdiff-search { position: relative; display: flex; align-items: center; width: 204px; min-width: 0; }
+#pa-root .pa-pdiff-search {
+  display: flex; align-items: center; gap: 6px; width: 210px; min-width: 0; height: 32px; padding: 0 10px;
+  border-radius: 999px; border: 1px solid var(--pa-line); background: var(--pd-subtle);
+  transition: border-color 120ms ease;
+}
+#pa-root .pa-pdiff-search:focus-within { border-color: var(--pa-thread); }
 #pa-root .pa-pdiff-search svg {
-  position: absolute; left: 10px; width: 14px; height: 14px; color: var(--pa-dim); pointer-events: none;
+  flex: none; width: 14px; height: 14px; color: var(--pa-dim); pointer-events: none;
 }
-#pa-root .pa-pdiff-search input[type="search"] {
-  width: 100%; height: 32px; padding: 0 10px 0 30px; border-radius: 999px;
-  font-size: var(--pa-fs-s); border: 1px solid var(--pa-line); background: var(--pd-subtle) !important;
+#pa-root#pa-root .pa-pdiff-search input[type="search"] {
+  flex: 1 1 auto; width: 100%; min-width: 0; height: 100% !important; min-height: 0 !important;
+  padding: 0 !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important;
+  background: transparent !important; box-shadow: none !important; outline: none !important;
+  font-size: var(--pa-fs-s) !important; color: var(--pa-text);
+  -webkit-appearance: none; appearance: none;
 }
+#pa-root#pa-root .pa-pdiff-search input[type="search"]::placeholder { color: var(--pa-dim); opacity: 1; }
 #pa-root .pa-pdiff-pill, #pa-root .pa-pdiff-only {
   position: relative; display: inline-flex; align-items: center; gap: 4px; flex: none;
   height: 32px; padding: 0 10px; border-radius: 999px;
@@ -11543,7 +11552,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 }
 #pa-root button.pa-pdiff-done-bar > span:last-child { color: var(--pa-thread); font-weight: 500; white-space: nowrap; }
 
-/* 分组纸面卡片：overflow: clip 保留圆角且不破坏内部 position: sticky */
+/* 分组纸面卡片 */
 #pa-root .pa-pdiff-group {
   border: 1px solid var(--pa-line); background: var(--pd-surface); border-radius: 14px;
   margin: 0 0 10px; overflow: clip;
@@ -11613,7 +11622,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   transform: translateX(8px); background: var(--pa-on-accent, #FFFFFF);
 }
 
-/* 正文展开区：直接在正文对照卡/表头内点选「旧版 / 新版 ✓」，不叠额外标签栏 */
+/* 正文展开区：独立圆角滚动阅读框（长文框内滑动，顶栏固定「旧版 | 新版 ✓」不重复堆叠） */
 #pa-root .pa-pdiff-detail {
   padding: 2px 14px 12px 14px; font-size: var(--pa-fs-m);
   animation: pa-pdiff-fade 160ms var(--pa-ease-out);
@@ -11650,16 +11659,15 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 #pa-root.pa-dark .pa-pdiff-relbtn { color: #E8C068; }
 #pa-root .pa-pdiff-collapse {
   display: flex; width: 100%; justify-content: center;
-  min-height: 34px; margin-top: 6px; padding: 4px 0;
+  min-height: 32px; margin-top: 4px; padding: 4px 0;
   font-size: var(--pa-fs-s); color: var(--pa-dim);
 }
 
-/* 桌面端：一体化双栏对照表（表头「旧版 | 新版 ✓」直接与正文列对齐） */
+/* 统一滚动阅读框：顶部固定「旧版 | 新版 ✓」或正文标签，下方独立滚动 */
 #pa-root .pa-pdiff-content {
-  border: 1px solid var(--pa-line); border-radius: 10px; overflow: clip; background: var(--pd-surface);
+  border: 1px solid var(--pa-line); border-radius: 10px; overflow: hidden; background: var(--pd-surface);
 }
 #pa-root .pa-pdiff-tblhead {
-  position: sticky; top: 0; z-index: 2;
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   background: var(--pd-sticky-bg); border-bottom: 1px solid var(--pa-line);
 }
@@ -11667,7 +11675,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   font-style: normal; flex: 0 0 16px; text-align: center; font-weight: 700; color: var(--pa-thread);
 }
 #pa-root .pa-pdiff-tblhead > .pa-pdiff-vbtn {
-  justify-content: flex-start; min-height: 44px; padding: 0 14px; border-radius: 0; gap: 6px;
+  justify-content: flex-start; min-height: 40px; padding: 0 14px; border-radius: 0; gap: 6px;
   background: transparent !important; color: var(--pa-dim); font-size: var(--pa-fs-c); font-weight: 500;
   border-bottom: 2px solid transparent; transition: color 110ms ease, border-color 110ms ease, background-color 110ms ease;
 }
@@ -11676,10 +11684,18 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   color: var(--pa-thread); font-weight: 650; border-bottom-color: var(--pa-thread);
   background: color-mix(in srgb, var(--pa-sel) 55%, var(--pd-sticky-bg)) !important;
 }
-#pa-root .pa-pdiff-colhead { display: none; }
-#pa-root .pa-pdiff-single { padding: 12px 14px; }
-#pa-root .pa-pdiff-single > .pa-pdiff-coltag { display: inline-block; margin-bottom: 6px; }
-#pa-root .pa-pdiff-coltag {
+#pa-root .pa-pdiff-viewport {
+  max-height: min(44vh, 340px); overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+#pa-root .pa-pdiff-single-head {
+  padding: 6px 12px; border-bottom: 1px solid var(--pa-line); background: var(--pd-subtle);
+}
+#pa-root .pa-pdiff-single-head > .pa-pdiff-coltag { display: block; }
+#pa-root .pa-pdiff-single-body {
+  padding: 10px 14px; max-height: min(38vh, 280px);
+}
+#pa-root .pa-pdiff-coltag, #pa-root .pa-pdiff-sidetag {
   display: none; font-size: 11px; font-weight: 600; color: var(--pa-dim); letter-spacing: .02em;
 }
 #pa-root .pa-pdiff-pair {
@@ -11687,12 +11703,13 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   border-top: 1px solid var(--pa-line);
 }
 #pa-root .pa-pdiff-same { border-top: 1px solid var(--pa-line); }
-#pa-root .pa-pdiff-tblhead + .pa-pdiff-pair,
-#pa-root .pa-pdiff-tblhead + .pa-pdiff-same,
-#pa-root .pa-pdiff-content > :first-child { border-top: 0; }
+#pa-root .pa-pdiff-viewport > :first-child { border-top: 0; }
 #pa-root .pa-pdiff-same-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #pa-root .pa-pdiff-col, #pa-root .pa-pdiff-same-cols > .pa-pdiff-text { padding: 10px 14px; min-width: 0; }
 #pa-root .pa-pdiff-col-new, #pa-root .pa-pdiff-same-cols > .pa-pdiff-repeat { border-left: 1px solid var(--pa-line); }
+#pa-root .pa-pdiff-col.is-chosen {
+  background: color-mix(in srgb, var(--pa-thread) 3.5%, transparent);
+}
 #pa-root .pa-pdiff-text {
   min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7;
   color: var(--pa-text); min-height: 1.7em; font-size: var(--pa-fs-m); user-select: text; -webkit-user-select: text;
@@ -11787,7 +11804,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 #pa-root .pa-pdiff-plan-note { font-size: var(--pa-fs-s); color: var(--pa-dim); }
 #pa-root .pa-pdiff-plan-note.is-warn { color: var(--pa-warn); }
 
-/* 核对条目弹层（去重信息 + 等宽对称操作行） */
+/* 核对条目弹层（去重信息 + 等宽对称操作行 + 框内滚动） */
 #pa-root .pa-pdiff-review { display: grid; gap: 14px; }
 #pa-root .pa-pdiff-rev-hint { margin: 0; }
 #pa-root .pa-pdiff-rev-sec { display: grid; gap: 8px; }
@@ -11808,6 +11825,9 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 #pa-root .pa-pdiff-rev-box {
   display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px;
   border: 1px solid var(--pa-line); background: var(--pa-input-bg);
+}
+#pa-root .pa-pdiff-rev-box > .pa-pdiff-text {
+  max-height: min(30vh, 220px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px;
 }
 #pa-root .pa-pdiff-rev-box.is-cand { border-left: 3px solid var(--pa-thread); }
 #pa-root .pa-pdiff-rev-box > .pa-pdiff-coltag,
@@ -11830,7 +11850,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
 #pa-root#pa-root .pa-pdiff-menu .pa-pick-item :is(.pa-pick-label, small) { display: block; white-space: normal; overflow-wrap: anywhere; }
 #pa-root#pa-root .pa-pdiff-drawer { max-height: 82%; border-radius: 16px 16px 0 0; }
 
-/* 手机窄屏适配（< 760px）：原生右上角关闭顶栏 + 单行搜索筛选 + 卡片内直接勾选 */
+/* 中窄屏顶栏与筛选栏适配（< 760px）：标签保持靠左紧凑间距，不拉成稀疏断层 */
 @media (max-width: 759px) {
   #pa-root .pa-pdiff { --pd-edge: 12px; }
   #pa-root .pa-pdiff-top {
@@ -11853,8 +11873,8 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   #pa-root .pa-pdiff-undo { min-width: 36px; padding: 0 6px; font-size: var(--pa-fs-c); }
 
   #pa-root .pa-pdiff-tools { display: block; padding: 0; }
-  #pa-root .pa-pdiff-tabs { padding: 0 8px; border-bottom: 1px solid var(--pa-line); justify-content: space-between; }
-  #pa-root .pa-pdiff-tabs button { min-height: 36px; padding: 0 6px; font-size: 13px; }
+  #pa-root .pa-pdiff-tabs { padding: 0 var(--pd-edge); gap: 4px; border-bottom: 1px solid var(--pa-line); justify-content: flex-start; }
+  #pa-root .pa-pdiff-tabs button { min-height: 36px; padding: 0 8px; font-size: 13px; }
   #pa-root .pa-pdiff-filter { padding: 6px var(--pd-edge); gap: 6px; }
   #pa-root .pa-pdiff-search { flex: 1 1 116px; width: auto; }
   #pa-root .pa-pdiff-pill, #pa-root .pa-pdiff-only { height: 32px; padding: 0 9px; font-size: 12px; }
@@ -11862,46 +11882,37 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   #pa-root .pa-pdiff-line { grid-template-columns: minmax(0, 1fr) auto 48px; gap: 6px; padding: 5px 8px 5px 6px; }
   #pa-root .pa-pdiff-detail { padding: 2px 10px 10px; }
 
-  /* 手机正文：直接在对照卡内的「旧版 / 新版」标题上点选并打勾，无额外独立条 */
-  #pa-root .pa-pdiff-tblhead { display: none !important; }
-  #pa-root .pa-pdiff-content { border: 0; border-radius: 0; background: transparent; overflow: visible; display: grid; gap: 8px; }
-  #pa-root .pa-pdiff-single { border: 1px solid var(--pa-line); border-radius: 10px; background: var(--pd-subtle); padding: 10px 12px; }
-  #pa-root .pa-pdiff-pair {
-    display: block; border: 1px solid var(--pa-line); border-radius: 10px; overflow: clip; background: var(--pd-surface);
-  }
-  #pa-root .pa-pdiff-col {
-    padding: 0; border-left: 3px solid transparent; background: var(--pd-surface);
-    transition: background-color 140ms ease, border-left-color 140ms ease;
-  }
-  #pa-root .pa-pdiff-col-new { border-left: 3px solid transparent; border-top: 1px dashed var(--pa-line); }
-  #pa-root .pa-pdiff-col.is-chosen {
-    border-left-color: var(--pa-thread);
-    background: color-mix(in srgb, var(--pa-thread) 7%, var(--pd-sticky-bg));
-  }
-  #pa-root .pa-pdiff-colhead {
-    position: sticky; top: 0; z-index: 2;
-    display: flex; width: 100%; justify-content: flex-start; align-items: center; gap: 4px;
-    min-height: 36px; padding: 8px 12px 2px; border-radius: 0;
-    background: var(--pd-sticky-bg) !important;
-    font-size: 12.5px; font-weight: 500; color: var(--pa-dim); text-align: left;
-  }
-  #pa-root .pa-pdiff-col.is-chosen > .pa-pdiff-colhead {
-    color: var(--pa-thread); font-weight: 650;
-    background: color-mix(in srgb, var(--pa-thread) 7%, var(--pd-sticky-bg)) !important;
-  }
-  #pa-root .pa-pdiff-col > .pa-pdiff-text { padding: 0 12px 10px; }
-  #pa-root .pa-pdiff-same { border: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--pa-line); }
-  #pa-root .pa-pdiff-same > .pa-pdiff-coltag { display: block; margin-bottom: 2px; }
-  #pa-root .pa-pdiff-same-cols { display: block; }
-  #pa-root .pa-pdiff-same-cols > .pa-pdiff-text { padding: 0; }
-  #pa-root .pa-pdiff-same-cols > .pa-pdiff-repeat { display: none; }
-
   #pa-root .pa-pdiff-foot { padding: 8px var(--pd-edge) calc(8px + var(--pa-sab, env(safe-area-inset-bottom))); gap: 8px; }
   #pa-root .pa-pdiff-foot .pa-btn { padding: 0 12px; min-height: 38px; font-size: var(--pa-fs-c); }
 }
 
-@media (pointer: coarse) and (max-width: 759px) {
-  #pa-root .pa-pdiff-colhead { min-height: 40px; padding: 9px 12px 3px; }
+/* 手机窄屏正文（< 560px）：仍用统一圆角滚动框 + 顶部唯一「旧版 | 新版 ✓」，内部按块竖排且隐藏空白侧 */
+@media (max-width: 559px) {
+  #pa-root .pa-pdiff-tabs { padding: 0 8px; gap: 2px; }
+  #pa-root .pa-pdiff-tabs button { padding: 0 6px; }
+  #pa-root .pa-pdiff-tblhead > .pa-pdiff-vbtn { min-height: 38px; padding: 0 12px; }
+  #pa-root .pa-pdiff-viewport { max-height: min(42vh, 300px); }
+  #pa-root .pa-pdiff-single-body { max-height: min(38vh, 260px); padding: 10px 12px; }
+  #pa-root .pa-pdiff-pair { display: block; }
+  #pa-root .pa-pdiff-pair.is-only-new > .pa-pdiff-col-old,
+  #pa-root .pa-pdiff-pair.is-only-old > .pa-pdiff-col-new { display: none; }
+  #pa-root .pa-pdiff-col {
+    padding: 8px 12px 10px; border-left: 3px solid transparent;
+    transition: background-color 140ms ease, border-left-color 140ms ease;
+  }
+  #pa-root .pa-pdiff-col-new { border-left: 3px solid transparent; border-top: 1px dashed var(--pa-line); }
+  #pa-root .pa-pdiff-pair.is-only-new > .pa-pdiff-col-new { border-top: 0; }
+  #pa-root .pa-pdiff-col.is-chosen {
+    border-left-color: var(--pa-thread);
+    background: color-mix(in srgb, var(--pa-thread) 6%, var(--pd-surface));
+  }
+  #pa-root .pa-pdiff-sidetag { display: block; margin-bottom: 3px; }
+  #pa-root .pa-pdiff-col.is-chosen > .pa-pdiff-sidetag { color: var(--pa-thread); }
+  #pa-root .pa-pdiff-same { padding: 8px 12px; background: color-mix(in srgb, var(--pd-subtle) 55%, var(--pd-surface)); }
+  #pa-root .pa-pdiff-same > .pa-pdiff-coltag { display: block; margin-bottom: 3px; }
+  #pa-root .pa-pdiff-same-cols { display: block; }
+  #pa-root .pa-pdiff-same-cols > .pa-pdiff-text { padding: 0; }
+  #pa-root .pa-pdiff-same-cols > .pa-pdiff-repeat { display: none; }
 }
 
 @media (max-height: 500px) {
@@ -11910,6 +11921,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar,
   #pa-root .pa-pdiff-tabs button { min-height: 32px; }
   #pa-root .pa-pdiff-tools { max-height: 24vh; overflow-y: auto; }
   #pa-root .pa-pdiff-filter { padding-block: 3px; }
+  #pa-root .pa-pdiff-viewport { max-height: 46vh; }
   #pa-root .pa-pdiff-foot { padding-block: 4px; }
   #pa-root .pa-pdiff-foot .pa-btn { min-height: 34px; }
 }

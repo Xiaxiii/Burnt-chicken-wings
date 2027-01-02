@@ -149,18 +149,31 @@ try {
   await text.locator("[data-dir='1']").click();
   assert.match(await text.locator(".pa-pdiff-jump span").innerText(), /2 \/ 2/);
   await page.screenshot({path:"test/shots/pdiff-read.png"});
+  // 验证搜索框放大镜不遮挡输入文字，且 700px 中屏下分类标签不拉散
+  await page.setViewportSize({ width: 700, height: 844 });
+  const uiChecks = await diff.evaluate(el => {
+    const svg = el.querySelector(".pa-pdiff-search svg").getBoundingClientRect();
+    const inp = el.querySelector(".pa-pdiff-search input").getBoundingClientRect();
+    const tabs = [...el.querySelectorAll(".pa-pdiff-tabs button")].map(b => b.getBoundingClientRect());
+    const maxGap = Math.max(...tabs.slice(1).map((r, i) => r.left - tabs[i].right));
+    return { iconRight: svg.right, inputLeft: inp.left, maxGap };
+  });
+  assert.ok(uiChecks.iconRight <= uiChecks.inputLeft + 1, JSON.stringify(uiChecks));
+  assert.ok(uiChecks.maxGap < 32, JSON.stringify(uiChecks));
+  await page.setViewportSize({ width: 390, height: 844 });
   await text.locator("[data-pd=collapse]").click();
   await expand("长文"); await expand("长文"); await expand("长文");
   await row("长文").locator(".pa-pdiff-del").first().waitFor();
   const longRow = row("长文");
-  await longRow.evaluate(el => {
-    const box = el.closest(".pa-pdiff-scroll");
-    box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top + 500;
+  // 长文采用固定高度圆角框内滑动，顶栏固定「旧版 | 新版 ✓」不随滚动消失
+  const longBox = await longRow.evaluate(el => {
+    const vp = el.querySelector(".pa-pdiff-viewport");
+    const head = el.querySelector(".pa-pdiff-tblhead");
+    const topBefore = head.getBoundingClientRect().top;
+    vp.scrollTop = 240;
+    return { h: vp.clientHeight, sh: vp.scrollHeight, st: vp.scrollTop, headDelta: Math.abs(head.getBoundingClientRect().top - topBefore) };
   });
-  await page.waitForFunction(() => {
-    const box = document.querySelector(".pa-pdiff-scroll"), bar = box.querySelector(".pa-pdiff-colhead");
-    return bar && Math.abs(bar.getBoundingClientRect().top - box.getBoundingClientRect().top) < 2;
-  });
+  assert.ok(longBox.h <= 420 && longBox.sh > longBox.h && longBox.st > 0 && longBox.headDelta < 2, JSON.stringify(longBox));
   await longRow.locator("[data-pd=collapse]").click();
   assert.ok(await longRow.evaluate(el => el.getBoundingClientRect().top >= el.closest(".pa-pdiff-scroll").getBoundingClientRect().top - 8));
   await expand("外壳");
@@ -170,7 +183,7 @@ try {
   await count(11);
   assert.equal(saved.length,0);
   assert.equal(await page.evaluate(()=>window.__saved || 0),0);
-  console.log("✓ 3 正文、选字、键盘、长文分片、变量和按行计数");
+  console.log("✓ 3 正文、选字、键盘、长文框内滚动、搜索/标签防重叠与按行计数");
   await pd("preview").click();
   const preview = page.locator(active+" .pa-pdiff-preview");
   assert.equal(await preview.locator(".pa-pdiff-plan").count(),11);

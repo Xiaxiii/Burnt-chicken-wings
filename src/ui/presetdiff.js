@@ -118,12 +118,15 @@ function presetDiffReader(rev) {
     const key = rev + ":" + r.id;
     const text = (content, cls = "") => `<div class="pa-pdiff-text ${cls}">${content}</div>`;
     const a = r.a?.content, b = r.b?.content;
-    const vbtn = (version, label, cls = "") => `<button type="button" class="pa-pdiff-vbtn ${cls}" role="radio" data-version="${version}"><span>${label}</span><i aria-hidden="true"></i></button>`;
+    const vbtn = (version, label) => `<button type="button" class="pa-pdiff-vbtn" role="radio" data-version="${version}"><span>${label}</span><i aria-hidden="true"></i></button>`;
     const tblHead = `<div class="pa-pdiff-tblhead" role="radiogroup" aria-label="采用哪版正文">${vbtn("old", "旧版")}${vbtn("new", "新版")}</div>`;
-    const pair = (left, right) => `<div class="pa-pdiff-pair" role="radiogroup" aria-label="采用哪版正文"><div class="pa-pdiff-col pa-pdiff-col-old" data-side="old">${vbtn("old", "旧版", "pa-pdiff-colhead")}${text(left)}</div><div class="pa-pdiff-col pa-pdiff-col-new" data-side="new">${vbtn("new", "新版", "pa-pdiff-colhead")}${text(right)}</div></div>`;
+    const pair = (leftHtml, rightHtml, hasOld = true, hasNew = true) =>
+      `<div class="pa-pdiff-pair${hasOld ? "" : " is-only-new"}${hasNew ? "" : " is-only-old"}">` +
+      `<div class="pa-pdiff-col pa-pdiff-col-old" data-side="old"><span class="pa-pdiff-sidetag">旧版</span>${text(leftHtml)}</div>` +
+      `<div class="pa-pdiff-col pa-pdiff-col-new" data-side="new"><span class="pa-pdiff-sidetag">新版</span>${text(rightHtml)}</div></div>`;
     if (!r.body) {
       const tag = r.a && r.b ? "两版相同" : r.a ? "旧版正文" : "新版正文";
-      box.innerHTML = `<div class="pa-pdiff-single"><span class="pa-pdiff-coltag">${tag}</span>${text(esc(a ?? b))}</div>`;
+      box.innerHTML = `<div class="pa-pdiff-single"><div class="pa-pdiff-single-head"><span class="pa-pdiff-coltag">${tag}</span></div><div class="pa-pdiff-viewport pa-pdiff-single-body">${text(esc(a ?? b))}</div></div>`;
       return;
     }
     const jump = box.parentElement.querySelector(".pa-pdiff-jump");
@@ -131,13 +134,29 @@ function presetDiffReader(rev) {
     tasks.set(r.id, task);
     const left = a.split("\n"), right = b.split("\n");
     const short = a.length + b.length <= 3000;
+    box.innerHTML = tblHead + '<div class="pa-pdiff-viewport"></div>';
+    const viewport = box.querySelector(".pa-pdiff-viewport");
     if (!short) {
-      box.innerHTML = tblHead + pair(left.map(esc).join("\n"), right.map(esc).join("\n"));
+      viewport.innerHTML = pair(left.map(esc).join("\n"), right.map(esc).join("\n"), true, true);
       onPaint?.();
     }
     function* markup() {
-      const ranges = yield* presetDiffRanges(left, right);
-      const html = [tblHead];
+      const raw = yield* presetDiffRanges(left, right);
+      // 合并夹在两段改动之间的纯空行，避免多行增删被空行切碎成大量零散片段。
+      const ranges = [];
+      for (let idx = 0; idx < raw.length; idx++) {
+        const cur = { ...raw[idx] };
+        const prev = ranges[ranges.length - 1];
+        const next = raw[idx + 1];
+        if (cur.same && prev && !prev.same && next && !next.same && left.slice(cur.i, cur.x).every(s => !s.trim())) {
+          prev.x = next.x;
+          prev.y = next.y;
+          idx++;
+        } else {
+          ranges.push(cur);
+        }
+      }
+      const html = [];
       let spot = 0;
       const span = (s, side, n) => s ? `<span class="pa-pdiff-${side}" data-spot="${n}">${esc(s)}</span>` : "";
       for (const { same, i, j, x, y } of ranges) {
@@ -145,24 +164,39 @@ function presetDiffReader(rev) {
           const content = esc(left.slice(i, x).join("\n"));
           html.push(`<div class="pa-pdiff-same"><span class="pa-pdiff-coltag">两版相同</span><div class="pa-pdiff-same-cols">${text(content)}${text(content, "pa-pdiff-repeat")}</div></div>`);
         } else {
+          const leftLines = [], rightLines = [];
           let adjacent = false;
-          for (let k = 0; k < Math.max(x - i, y - j); k++) {
-            const l = i + k < x ? left[i + k] : "", h = j + k < y ? right[j + k] : "";
-            const words = yield* presetDiffWords(l, h);
-            const one = [], two = [];
-            for (const [equal, v, w] of words) {
-              if (equal) { one.push(esc(v)); two.push(esc(w)); }
-              else {
-                if (!adjacent) spot++;
-                one.push(span(v, "del", spot));
-                two.push(span(w, "ins", spot));
+          const len = Math.max(x - i, y - j);
+          for (let k = 0; k < len; k++) {
+            const hasL = i + k < x, hasH = j + k < y;
+            const l = hasL ? left[i + k] : "", h = hasH ? right[j + k] : "";
+            if (!hasL) {
+              if (!adjacent) spot++;
+              rightLines.push(h ? span(h, "ins", spot) : "");
+              adjacent = true;
+            } else if (!hasH) {
+              if (!adjacent) spot++;
+              leftLines.push(l ? span(l, "del", spot) : "");
+              adjacent = true;
+            } else {
+              const words = yield* presetDiffWords(l, h);
+              const one = [], two = [];
+              for (const [equal, v, w] of words) {
+                if (equal) { one.push(esc(v)); two.push(esc(w)); }
+                else {
+                  if (!adjacent) spot++;
+                  one.push(span(v, "del", spot));
+                  two.push(span(w, "ins", spot));
+                }
+                adjacent = !equal;
+                if (!(one.length % 64)) yield;
               }
-              adjacent = !equal;
-              if (!(one.length % 64)) yield;
+              leftLines.push(one.join(""));
+              rightLines.push(two.join(""));
             }
-            html.push(pair(one.join(""), two.join("")));
-            yield;
+            if (!(k % 32)) yield;
           }
+          html.push(pair(leftLines.join("\n"), rightLines.join("\n"), i < x, j < y));
         }
         yield;
       }
@@ -196,7 +230,7 @@ function presetDiffReader(rev) {
         cache.set(key, result);
       }
       tasks.delete(r.id);
-      box.replaceChildren(fragment);
+      viewport.replaceChildren(fragment);
       onPaint?.();
       jump.hidden = result.spot < 2;
       let index = 1;
@@ -208,7 +242,11 @@ function presetDiffReader(rev) {
         if (!button) return;
         index = (index - 1 + Number(button.dataset.dir) + result.spot) % result.spot + 1;
         update();
-        scrollToView(box.querySelector(`[data-spot="${index}"]`));
+        const target = viewport.querySelector(`[data-spot="${index}"]`);
+        if (target) {
+          const vr = viewport.getBoundingClientRect(), tr = target.getBoundingClientRect();
+          viewport.scrollTop += tr.top - vr.top - Math.max(20, viewport.clientHeight * 0.25);
+        }
       };
     }
     if (short) run();
@@ -240,7 +278,7 @@ async function openPresetDiff({ oldDraft, newDraft: baseNewDraft, pick }) {
     <div class="pa-pdiff-tools">
       <nav class="pa-pdiff-tabs" aria-label="差异分类">${tabs.map(([key, label]) => `<button type="button" data-tab="${key}">${label}</button>`).join("")}</nav>
       <div class="pa-pdiff-filter">
-        <div class="pa-pdiff-search">${ICON.search}<input type="search" class="pa-input" placeholder="名称或正文搜索" aria-label="名称或正文搜索"></div>
+        <div class="pa-pdiff-search">${ICON.search}<input type="search" class="pa-pdiff-qinput" placeholder="名称或正文搜索" aria-label="名称或正文搜索"></div>
         <button type="button" class="pa-pdiff-pill" data-pd="group">分组 ▾</button>
         <label class="pa-pdiff-only"><input type="checkbox" data-only><span>仅旧版已开</span></label>
       </div>
